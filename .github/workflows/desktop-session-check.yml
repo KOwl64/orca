@@ -11,10 +11,18 @@ jobs:
   desktop:
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        os: [ubuntu-24.04]
-        group: ["r1 r2 r3", "r4 r5 chats remove fault"]
-        revision: [e82b93dec580d202aa7709e19057975094a2fdd3]
+        include:
+          - group: "d1 d2"
+            revision: e82b93dec580d202aa7709e19057975094a2fdd3
+            os: ubuntu-24.04
+          - group: "main"
+            revision: a52673ab2f68adb981d2fc17541dde7e043270d5
+            os: ubuntu-24.04
+          - group: "release"
+            revision: 4f816346f01766765b7f5898dac160e3fed0160a
+            os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:

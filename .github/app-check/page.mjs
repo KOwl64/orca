@@ -79,6 +79,18 @@ const launch=async kind=>{
 const flow=process.env.FLOW
 const chats=flow==='chats'
 const report=async tag=>{
+ const ids=events().filter(e=>e.event==='claude/start').map(e=>e.sessionId)
+ const saved=await p.evaluate(async ids=>{
+ const s=await window.api.session.get('local',{deferHydrationConfirm:true})
+ const records=Object.entries(s.sleepingAgentSessionsByPaneKey??{}).map(([k,v])=>[k,v.origin,v.state,v.providerSession?.id,v.restoreOnTabOpenOnly])
+ return {records,found:ids.map(id=>[id,Object.keys(s).filter(k=>JSON.stringify(s[k])?.includes(id))])}
+ },ids).catch(()=>null)
+ log('storage '+tag+' '+JSON.stringify(saved))
+ for(const file of ['app1.log','app2.log'])if(fs.existsSync(RUN+'/'+file)){
+ const lines=fs.readFileSync(RUN+'/'+file,'utf8').split('\n').filter(x=>/pane_restart_|could not restart an agent pane|resume_(conflict|unavailable)|terminal_split_source_not_found|tab_not_found|agent pane in place|startup_followup|agent_resume_|reopen.*failed/i.test(x))
+ log('diagnostic '+file+' '+JSON.stringify(lines.slice(-10).map(x=>x.slice(0,170))))
+ }
+
  await verify()
  log('screen '+tag+' '+JSON.stringify(await p.evaluate(()=>({
  tabs:[...document.querySelectorAll('[data-tab-id]')].map(e=>[e.dataset.tabId,e.innerText.slice(0,70)]).slice(0,12),
@@ -112,12 +124,21 @@ if(step==='keep'){
  await wait(900);await click(p.getByRole('button',{name:'Remove account',exact:true}));await wait(2000)
  await close();await report('removed');return
  }
+ if(flow==='main'||flow==='release'){
+ await click(p.locator('button[aria-label="Usage"]'));await wait(650);await click(p.getByText(/Manage Accounts/i).last());await wait(1500)
+ const carol=p.locator('button[aria-label^="Switch"][aria-label*="Claude"][aria-label*="Carol" i]').last()
+ await verify();await carol.press('Enter');await wait(450)
+ const restart=p.getByRole('button',{name:/^Restart/}).last()
+ log('legacy restart '+await restart.isVisible())
+ if(await restart.isVisible())await restart.press('Enter')
+ }else{
  await pick(/Carol/i)
  if(flow==='fault')fs.writeFileSync(RUN+'/reject',events().find(e=>e.event==='claude/start').sessionId)
  const move=p.getByRole('button',{name:/^Move all/}).last()
  await verify();await move.press('Enter')
+ }
  const zero=Date.now()
- await wait(500)
+ await wait(flow==='d2'?1150:500)
  const sw=p.locator('button[aria-label^="Switch"][aria-label*="Claude"][aria-label*="Bob" i]').last()
  if(flow!=='fault'){
  log('second '+await sw.isEnabled({timeout:2000}).catch(()=>false)+' elapsed '+(Date.now()-zero))
