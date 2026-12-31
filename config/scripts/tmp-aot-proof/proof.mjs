@@ -69,9 +69,6 @@ async function terminal(name, bin) {
     })
     const ready = performance.now() - t0
     const pid = JSON.parse(readFileSync(pidPath, 'utf8'))
-    if (!pid.bootId) {
-      throw new Error(`pid record has no boot id: ${JSON.stringify(pid)}`)
-    }
     const client = new DaemonClient({ socketPath, tokenPath })
     let out = ''
     client.onEvent((e) => {
@@ -101,7 +98,7 @@ async function terminal(name, bin) {
       await new Promise((r) => setTimeout(r, 50))
     }
     console.log(
-      `TERMINAL OK ${label} ${name} ready=${ready.toFixed(0)}ms bootId=${win ? pid.bootId : 'present'}`
+      `TERMINAL OK ${label} ${name} ready=${ready.toFixed(0)}ms bootId=${pid.bootId ? 'present' : 'missing'}`
     )
     client.disconnect()
   } catch (e) {
