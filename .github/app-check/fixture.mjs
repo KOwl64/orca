@@ -90,6 +90,7 @@ fs.mkdirSync(projDir, { recursive: true })
 const transcriptPath = path.join(projDir, `${sessionId}.jsonl`)
 if(resumedId){
  if(fs.existsSync(stateDir+'/reject')){ if(fs.readFileSync(stateDir+'/reject','utf8')===sessionId){fs.renameSync(stateDir+'/reject',stateDir+'/rejected');logEvent('refused',{sessionId});process.exit(2)} Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,8000) }
+ if(fs.existsSync(stateDir+'/rejected'))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,8000)
  const history=fs.existsSync(transcriptPath)&&fs.readFileSync(transcriptPath,'utf8').includes('"user"')
  logEvent(history?'history-present':'history-missing',{sessionId})
  if(!history)process.exit(51)

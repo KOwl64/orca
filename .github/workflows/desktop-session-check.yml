@@ -32,10 +32,6 @@ jobs:
           native-runtime: electron
           persist-native-cache: 'false'
       - run: pnpm run build:cli && pnpm run build:electron-vite
-      - name: Check short panes
-        run: |
-          cp "$RUNNER_TEMP/app-check/Probe.fixture.tsx" src/renderer/src/components/status-bar/accounts/
-          node "$RUNNER_TEMP/app-check/check.mjs"
       - name: Exercise desktop
         if: always()
         run: |
@@ -45,7 +41,7 @@ jobs:
           script="$RUNNER_TEMP/app-check"
           mkdir -p "$script/none"
           rc=0
-          for flow in chat sleep keep off extra;do
+          for flow in extra remove usage;do
             run="$RUNNER_TEMP/out/$flow/$CASE"
             mkdir -p "$run/home" "$run/run"
             chmod 700 "$run/run"

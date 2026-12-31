@@ -135,16 +135,33 @@ if(process.env.FLOW==='off'){
  }
  summary();return
 }
-if(process.env.FLOW==='extra'){
+if(process.env.FLOW==='remove'){
+ await pick(/Bob/i);await key('Enter');await wait(1000)
+ await click(p.locator('button[aria-label^="More actions for Claude"][aria-label*="alice" i]'))
+ await wait(700)
+ log('items '+JSON.stringify(await p.locator('[role^=menuitem]').allInnerTexts()))
+ await click(p.locator('[role^=menuitem]').filter({hasText:/remove/i}))
+ await wait(900);await click(p.getByRole('button',{name:'Remove account',exact:true}));await wait(1500)
+ if(await settingsClose.isVisible())await click(settingsClose)
+ await wait(2500)
+ log('removed '+(await p.locator('body').innerText()).split('\n').filter(x=>/removed|continue with|account|send with/i.test(x)).slice(-12).join('|'))
+ summary();return
+}
+if(process.env.FLOW==='usage'){
+
  await click(p.locator('button[aria-label="Usage"]'));await wait(6000)
  log('options '+JSON.stringify(await p.locator('[role^=menuitem]').allInnerTexts()))
- const sub=p.getByText('Claude',{exact:true}).filter({visible:true}).last()
- await verify();await sub.hover();await wait(2400)
+ log('items '+JSON.stringify(await p.locator('[role^=menuitem]').evaluateAll(es=>es.map(e=>[e.outerHTML.slice(0,180),e.textContent?.slice(0,60)]))))
+ const sub=p.locator('[role=menuitem][aria-haspopup]').first()
+ await verify();await sub.focus();await sub.press('ArrowRight');await wait(3000)
  log('items '+JSON.stringify(await p.locator('[role^=menuitem]').allInnerTexts()))
  const choice=p.locator('[role^=menuitem]').filter({hasText:/bob.claude|Beta Studio/i}).last()
  await verify();await choice.press('Enter');await wait(2500)
  log('usage '+JSON.stringify([await p.locator('[role=menu]:visible').count(),await p.locator('[data-account-move]').allInnerTexts(),await p.evaluate(()=>document.activeElement.innerText?.slice(0,30))]))
  await key('Enter');await wait(1300);log('returned '+await p.evaluate(()=>document.activeElement.ariaLabel))
+ return
+}
+if(process.env.FLOW==='extra'){
  await pick(/Carol/i)
  fs.writeFileSync(RUN+'/reject',events().find(e=>e.event==='claude/start').sessionId)
  const move=p.getByRole('button',{name:/^Move all/}).last()
@@ -152,7 +169,7 @@ if(process.env.FLOW==='extra'){
  await wait(500)
  const sw=p.locator('button[aria-label^="Switch"][aria-label*="Claude"][aria-label*="Bob" i]').last()
  log('second '+await sw.isEnabled({timeout:2000}).catch(()=>false))
- if(await sw.isVisible()&&await sw.isEnabled())await sw.press('Enter')
+ if(await sw.isVisible()&&await sw.isEnabled()){await sw.press('Enter');await wait(700);log('second dialog '+JSON.stringify(await p.locator('[data-account-move]').allInnerTexts()));if(await p.locator('[data-account-move]').isVisible())await key('Enter')}
  for(const ms of [900,3800,6000,14000]){
  await wait(ms);log('notice '+(await p.locator('body').innerText()).split('\n').filter(l=>/confirm|session|moved|interrupted|Move all/i.test(l)&&l.length<160).slice(-6).join('|'));summary()
  }

@@ -18,7 +18,7 @@ process.env.WT = WT
 const { APP_COMMIT } = process.env
 const RUN = path.join(OUT, suite,process.env.CASE)
 // Each start gets its own debug port: Windows frees the old one late.
-let PORT = {chat:9550,sleep:9580,extra:9710,keep:9610,off:9650}[suite]
+let PORT = {chat:9550,sleep:9580,remove:9770,usage:9810,extra:9710,keep:9610,off:9650}[suite]
 const [MOCK, SINK] = [PORT + 1, PORT + 2]
 fs.mkdirSync(RUN, { recursive: true })
 const HOME = mac ? os.homedir() : path.join(RUN, 'home')
@@ -254,7 +254,7 @@ await sleep(900)
 let rc = 0
 const {drive}=await import('./page.mjs')
 try{
- for(const step of (suite==='chat'?['chat','afterChat']:['off','extra'].includes(suite)?['keep']:['keep','restart'])){
+ for(const step of (suite==='chat'?['chat','afterChat']:['off','extra','remove','usage'].includes(suite)?['keep']:['keep','restart'])){
  await up()
  await drive({RUN,PORT,app,electron,WT,step,log})
  await down()
