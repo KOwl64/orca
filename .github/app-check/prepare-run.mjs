@@ -553,7 +553,7 @@ const settings = {
   nativeChatAutoContinueAfterUsageLimit: true,
   nativeChatAutoContinueAfterUsageLimitDefaultedOn: true,
   nativeChatInheritShellEnvironment: false,
-  agentDefaultSurface: process.env.FLOW==='chat'?'chat':'terminal',
+  agentDefaultSurface: process.env.FLOW.startsWith('chat')?'chat':'terminal',
   nativeChatProviders: { claude: true, codex: true, antigravity: false },
   botsEnabled: true,
   telemetry: {

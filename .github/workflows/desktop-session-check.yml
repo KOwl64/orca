@@ -13,9 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
+        group: ["r1 r2 r3", "r4 r5 chats remove fault"]
         revision: [e82b93dec580d202aa7709e19057975094a2fdd3]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       APP_COMMIT: ${{ matrix.revision }}
@@ -41,7 +42,7 @@ jobs:
           script="$RUNNER_TEMP/app-check"
           mkdir -p "$script/none"
           rc=0
-          for flow in extra remove usage;do
+          for flow in ${{ matrix.group }};do
             run="$RUNNER_TEMP/out/$flow/$CASE"
             mkdir -p "$run/home" "$run/run"
             chmod 700 "$run/run"

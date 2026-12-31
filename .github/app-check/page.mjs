@@ -75,168 +75,67 @@ const launch=async kind=>{
 }else await click(item.getByText('Claude',{exact:true}))
  await wait(3800)
 }
-if(process.env.FLOW==='chat'){
-const late=p.getByText('Set up later',{exact:true})
-if(await late.first().isVisible())await click(late)
-await wait(1000)
-const composer=p.locator('[contenteditable=true]:visible').last()
-const send=async marker=>{
- await click(composer);await verify();await p.keyboard.insertText(marker);await key('Enter');await wait(4800)
-}
-const button=name=>p.getByRole('button',{name,exact:true})
-if(step==='chat'){
- await launch('chat');await wait(2500)
- if(!fs.existsSync(RUN+'/trace'))throw Error('no chat trace')
- await send('LimitMarker')
+
+const flow=process.env.FLOW
+const chats=flow==='chats'
+const report=async tag=>{
  await verify()
-if(!await p.locator('[aria-label="Switch account"]').count()){
- await key('Control+r');await wait(7500)
+ log('screen '+tag+' '+JSON.stringify(await p.evaluate(()=>({
+ tabs:[...document.querySelectorAll('[data-tab-id]')].map(e=>[e.dataset.tabId,e.innerText.slice(0,70)]).slice(0,12),
+ terminal:[...document.querySelectorAll('.xterm:visible'.replace(':visible',''))].filter(e=>e.getClientRects().length).map(e=>e.innerText.slice(-550)),
+ lines:document.body.innerText.split('\n').filter(l=>/session|account removed|restart|continue|stopped|exited|try again|failed|resume|historymarker|receipt|MARK|not moved|interrupted|confirm|start again|run again|use |closed|process|press|reconnect|retry/i.test(l)&&l.length<240).slice(-22),
+ actions:[...document.querySelectorAll('button')].filter(e=>e.getClientRects().length).map(e=>e.ariaLabel||e.innerText).filter(t=>/restart|retry|continue|send with|start again|reconnect|resume|active$|move all|keep where/i.test(t)).slice(-12)
+ }))))
+ summary()
 }
-log('available actions '+JSON.stringify(await p.locator('button[aria-label]').evaluateAll(es=>es.map(e=>e.ariaLabel).filter(x=>/account|continues|More actions/i.test(x)))))
-await verify();await p.locator('button[aria-label="Switch account"]').last().click({force:true})
- await wait(900)
- const choice=p.locator('[role^=menuitem], [role=option],button').filter({hasText:/bob/i}).last()
- await verify();await choice.press('Enter')
- await wait(12500)
- const manual=button('Continue').last()
- if(await manual.isVisible()&&await manual.isEnabled()){
-  log('manual Continue available')
-  await verify();await manual.press('Enter');await wait(5000)
+const close=async()=>{if(await settingsClose.isVisible())await click(settingsClose);await wait(1000)}
+const inspect=async tag=>{
+ await report(tag)
+ const tabs=await p.locator('[data-tab-id]:visible').evaluateAll(es=>es.map(e=>[e.dataset.tabId,e.innerText]).filter(x=>/MARK|HistoryMarker|Claude|Receipt/i.test(x[1])))
+ for(const [id,name] of tabs.slice(-2)){
+ const tab=p.locator('[data-tab-id="'+id+'"]').first()
+ await click(tab);await wait(2500);await report('tab '+id)
  }
- if(await button('Keep where they are').isVisible())await click(button('Keep where they are'))
-}else{
- const thread=p.getByText('HistoryMarker',{exact:true}).first()
- if(await thread.isVisible())await click(thread)
- await wait(1500)
- await send('AfterRestart')
-}
-log('chat state '+(await p.locator('body').innerText()).split('\n').filter(t=>/Receipt|LimitMarker|HistoryMarker|AfterRestart|Switch account|Keep where|Move all/.test(t)).join('|'))
-return
 }
 if(step==='keep'){
-if(process.env.FLOW==='off')await launch('chat')
-for(let i=1;i<=(process.env.FLOW==='off'?1:2);i++){
-await launch('terminal')
-const term=p.locator('.xterm:visible').last()
-await click(term)
-await verify();await p.keyboard.type('MARK'+i,{delay:65});await key('Enter')
-await wait(3500)
-if(!events().some(e=>e.event==='claude/prompt'&&e.text==='MARK'+i))throw Error('no turn '+i)
-}
-summary()
-await verify();await p.keyboard.type('unsent draft')
-if(process.env.FLOW==='sleep')await launch('terminal')
-if(process.env.FLOW==='off'){
- await pick(/Bob/i)
- const btn=p.getByRole('button',{name:/^Move (all|1 session)/}).last()
- await verify();await btn.press('Enter')
- for(const n of [700,1400,2400,5000]){
- await wait(n);log('notice '+(await p.locator('body').innerText()).split('\n').filter(l=>/confirm|session|moved/i.test(l)&&l.length<180).slice(-6).join('|'))
+ for(let i=1;i<=2;i++){
+ if(chats){await launch('chat');await wait(2000);continue}
+ await launch('terminal')
+ await click(p.locator('.xterm:visible').last());await verify();await p.keyboard.type('MARK'+i,{delay:65});await key('Enter');await wait(3500)
+ if(!events().some(e=>e.event==='claude/prompt'&&e.text==='MARK'+i))throw Error('no turn '+i)
  }
- summary();return
-}
-if(process.env.FLOW==='remove'){
- await pick(/Bob/i);await key('Enter');await wait(1000)
+ await report('initial')
+ if(flow==='remove'){
+ await pick(/Bob/i);await key('Enter');await wait(1200)
  await click(p.locator('button[aria-label^="More actions for Claude"][aria-label*="alice" i]'))
- await wait(700)
- log('items '+JSON.stringify(await p.locator('[role^=menuitem]').allInnerTexts()))
- await click(p.locator('[role^=menuitem]').filter({hasText:/remove/i}))
- await wait(900);await click(p.getByRole('button',{name:'Remove account',exact:true}));await wait(1500)
- if(await settingsClose.isVisible())await click(settingsClose)
- await wait(2500)
- log('removed '+(await p.locator('body').innerText()).split('\n').filter(x=>/removed|continue with|account|send with/i.test(x)).slice(-12).join('|'))
- summary();return
-}
-if(process.env.FLOW==='usage'){
-
- await click(p.locator('button[aria-label="Usage"]'));await wait(6000)
- log('options '+JSON.stringify(await p.locator('[role^=menuitem]').allInnerTexts()))
- log('items '+JSON.stringify(await p.locator('[role^=menuitem]').evaluateAll(es=>es.map(e=>[e.outerHTML.slice(0,180),e.textContent?.slice(0,60)]))))
- const sub=p.locator('[role=menuitem][aria-haspopup]').first()
- await verify();await sub.focus();await sub.press('ArrowRight');await wait(3000)
- log('items '+JSON.stringify(await p.locator('[role^=menuitem]').allInnerTexts()))
- const choice=p.locator('[role^=menuitem]').filter({hasText:/bob.claude|Beta Studio/i}).last()
- await verify();await choice.press('Enter');await wait(2500)
- log('usage '+JSON.stringify([await p.locator('[role=menu]:visible').count(),await p.locator('[data-account-move]').allInnerTexts(),await p.evaluate(()=>document.activeElement.innerText?.slice(0,30))]))
- await key('Enter');await wait(1300);log('returned '+await p.evaluate(()=>document.activeElement.ariaLabel))
- return
-}
-if(process.env.FLOW==='extra'){
+ await wait(700);await click(p.locator('[role^=menuitem]').filter({hasText:/remove/i}))
+ await wait(900);await click(p.getByRole('button',{name:'Remove account',exact:true}));await wait(2000)
+ await close();await report('removed');return
+ }
  await pick(/Carol/i)
- fs.writeFileSync(RUN+'/reject',events().find(e=>e.event==='claude/start').sessionId)
+ if(flow==='fault')fs.writeFileSync(RUN+'/reject',events().find(e=>e.event==='claude/start').sessionId)
  const move=p.getByRole('button',{name:/^Move all/}).last()
  await verify();await move.press('Enter')
+ const zero=Date.now()
  await wait(500)
  const sw=p.locator('button[aria-label^="Switch"][aria-label*="Claude"][aria-label*="Bob" i]').last()
- log('second '+await sw.isEnabled({timeout:2000}).catch(()=>false))
- if(await sw.isVisible()&&await sw.isEnabled()){await sw.press('Enter');await wait(700);log('second dialog '+JSON.stringify(await p.locator('[data-account-move]').allInnerTexts()));if(await p.locator('[data-account-move]').isVisible())await key('Enter')}
- for(const ms of [900,3800,6000,14000]){
- await wait(ms);log('notice '+(await p.locator('body').innerText()).split('\n').filter(l=>/confirm|session|moved|interrupted|Move all/i.test(l)&&l.length<160).slice(-6).join('|'));summary()
+ if(flow!=='fault'){
+ log('second '+await sw.isEnabled({timeout:2000}).catch(()=>false)+' elapsed '+(Date.now()-zero))
+ if(await sw.isVisible()&&await sw.isEnabled()){await sw.press('Enter');log('picked '+(Date.now()-zero));await wait(700);log('second dialog '+JSON.stringify(await p.locator('[data-account-move]').allInnerTexts()));if(await p.locator('[data-account-move]').isVisible())await key('Enter')}
  }
- return
-}
-await pick(/Bob/i)
-if(await p.locator('[data-account-move]').isVisible())await key('Enter')
-else log('OPEN no question')
-await wait(700);log('returned '+await p.evaluate(()=>document.activeElement.ariaLabel))
-if(await p.locator('button[aria-label="Close settings"]').isVisible())await click(p.locator('button[aria-label="Close settings"]'));else await key('Escape');await wait(1400)
-log('draft visible '+(await p.locator('body').innerText()).includes('unsent draft'))
-await wait(3500)
-summary()
-if(process.env.FLOW==='sleep'){
- await verify();await row.first().click({button:'right',force:true})
- await wait(850)
- const sleepItem=p.locator('[role=menuitem]').filter({hasText:/^Sleep/}).first()
- log('sleep action '+await sleepItem.innerText())
- await verify();await sleepItem.press('Enter');await wait(1500)
- const confirm=p.getByRole('button',{name:'Sleep',exact:true}).last()
- if(await confirm.isVisible())await click(confirm)
- await wait(4800)
- log('asleep '+(await p.locator('body').innerText()).split('\n').filter(t=>/sleep|wake/i.test(t)).join('|'))
- await pick(/Carol/i);await key('Enter');await wait(1600);return
- for(const marker of ['MARK1','MARK2']){
-  const target=p.locator('[data-tab-id]').filter({hasText:marker}).first()
-  if(await target.isVisible()){await click(target);await wait(3500)}
+ for(const t of [2000,5000,15000,62000]){
+ await wait(Math.max(0,zero+t-Date.now()));await report('elapsed '+(Date.now()-zero))
  }
- summary()
-}
-if(process.env.FLOW==='limits'){
- await pick(/Carol/i)
- const move=p.getByRole('button',{name:/Move (all|session)/}).last()
- if(await move.isVisible()){await verify();await move.press('Enter');for(let n=0;n<132;n++){
- await wait(5000)
- const starts=events().filter(e=>e.event==='claude/start'&&e.account==='C')
- if(starts.length>=(win?4:2)||!win&&n>9)break
- if([5,23,65,125].includes(n))log('elapsed '+(n+1)*5+' count '+starts.length)
-}
-log('notice '+(await p.locator('body').innerText()).split('\n').filter(line=>/session|moved|restart|confirm/i.test(line)&&line.length<140&&!line.includes('session=')).slice(-8).join('|'))}
- else log('OPEN no move choice')
- if(await settingsClose.isVisible()){await click(settingsClose);await wait(1000)}
- summary()
-}
+ if(await p.locator('[data-account-move]').isVisible()){log('late question');await key('Enter');await wait(1200)}
+ await close();await inspect('opened')
+ if(chats){const entry=p.locator('[contenteditable=true]:visible').last();if(await entry.isVisible()){await click(entry);await p.keyboard.insertText('AfterRestartChat');await key('Enter');await wait(4000)}}
+ else if(flow!=='remove'){
+ const term=p.locator('.xterm:visible').last()
+ if(await term.isVisible()){await click(term);await verify();await p.keyboard.type('MARKafter',{delay:55});await key('Enter');await wait(4500)}
+ }
+ await report('after input')
 }else{
-await wait(5500)
-for(const marker of ['MARK1','MARK2']){
- const target=p.locator('[data-tab-id]').filter({hasText:marker}).first()
- if(await target.isVisible()){await click(target);await wait(3500)}
-}
-summary()
-if(process.env.FLOW==='keep'){
- for(const text of ['HOLD_BUSY','FULL_QA_TERMINAL_LIMIT']){
- await launch('terminal');await click(p.locator('.xterm:visible').last());await verify();await p.keyboard.type(text,{delay:60});await key('Enter');await wait(4500)
- }
-}
-await pick(process.env.FLOW==='sleep'?/Bob/i:/Carol/i)
-const move=p.getByRole('button',{name:/^Move (all|[0-9]+ session|session)/}).last()
-if(await move.isVisible()){
- await verify();await move.press('Enter')
- for(const ms of [1800,3000,12000,45000,90000,120000]){
- await wait(ms)
- log('notice '+(await p.locator('body').innerText()).split('\n').filter(line=>/session|moved|restart|confirm/i.test(line)&&line.length<140&&!line.includes('session=')).slice(-8).join('|'))
- summary();if(events().filter(e=>e.event==='claude/start'&&e.account===(process.env.FLOW==='sleep'?'B':'C')).length>=(process.env.FLOW==='keep'?4:2))break
- }
-}else log('OPEN no Move all')
-log('restarted '+(await p.locator('body').innerText()).split('\n').filter(t=>t.startsWith('MARK')).join('|'))
+ await wait(4500);await inspect('after restart');await wait(6500);await report('final')
 }
 }catch(e){
 summary()
