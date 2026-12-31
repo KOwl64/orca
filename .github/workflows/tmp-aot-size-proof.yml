@@ -1,0 +1,63 @@
+name: Temporary AOT size proof
+on:
+  push:
+    branches: [nwparker/aot-size-proof-tmp]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-aot-size-proof
+  cancel-in-progress: true
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      BASE: c422a5fa1093
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+      - uses: ./.github/actions/build-bun-aot-runtime-asset
+        with:
+          out-dir: ${{ runner.temp }}/final
+      - name: Build native helpers
+        run: |
+          node config/scripts/native-build/build-orca-terminal-host.mjs
+          node config/scripts/native-build/build-orca-sidecar.mjs
+      - name: Build the rest
+        run: |
+          set -euo pipefail
+          T="${RUNNER_TEMP//\\//}"; X=""; [[ "$RUNNER_OS" == Windows ]] && X=.exe
+          export ORCAD_BUN_EXECUTABLE="$T/orca-bun-aot-1.5.0/package/bin/bun$X"
+          D=config/scripts/desktop-build
+          node $D/build-daemon-jit-runtime.mjs --app-version 1.0.1 --out-dir "$T/final-daemon"
+          mkdir -p "$T/watch"
+          node config/scripts/tmp-aot-proof/build-watch.mjs "$T/watch/watch-probe$X"
+          echo 'console.error("JS WATCHER ENTRY RAN"); process.exit(9)' > "$T/watch/parcel-watcher-process-entry.js"
+          git checkout "$BASE" -- $D/bun-aot-compile.mjs $D/build-desktop-bun-aot-runtime.mjs $D/build-daemon-jit-runtime.mjs src/main/providers/local-pty/local-pty-executable-spawn.ts
+          node $D/build-desktop-bun-aot-runtime.mjs --release-asset --smoke --out-dir "$T/before"
+          node $D/build-daemon-jit-runtime.mjs --app-version 1.0.1 --out-dir "$T/before-daemon"
+      - name: Start, terminal, file watching, registry
+        run: |
+          set -euo pipefail
+          T="${RUNNER_TEMP//\\//}"; X=""; [[ "$RUNNER_OS" == Windows ]] && X=.exe
+          B="$T/orca-bun-aot-1.5.0/package/bin/bun$X"
+          export ORCA_SIDECAR_BIN="$(node -p "require('path').resolve('native/orca-sidecar/.build', process.platform+'-'+process.arch, 'orca-sidecar$X')")"
+          N="orca-runtime-$(node -p "process.platform+'-'+process.arch")$X"
+          fail=0
+          for v in before final; do
+            "$B" config/scripts/tmp-aot-proof/proof.mjs $v "$T/$v/$N" "$T/$v-daemon/orca-daemon-runtime$X" "$T/watch/watch-probe$X" || fail=1
+          done
+          exit $fail
