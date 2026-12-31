@@ -1,0 +1,171 @@
+name: Desktop account checks
+on:
+  push:
+    branches: [check-desktop-refresh-1231c]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: macos-15
+            cases: journey
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_TELEMETRY_DISABLED: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Build CLI
+        if: matrix.cases == 'journey'
+        run: pnpm build:cli > cli.log 2>&1
+      - name: Build desktop
+        run: pnpm run build:electron-vite --mode e2e > build.log 2>&1
+      - name: Verify previous release
+        run: |
+          curl -fsSL --retry 2 https://github.com/stablyai/orca/releases/download/v1.4.328/Orca-1.4.328-arm64-mac.zip -o old.zip
+          echo '912d5cfd7cbec7d830280a308cb140cf9c04b1ac0cb8f05cfebb3c3e298500c7  old.zip' | shasum -a 256 -c -
+          ditto -xk old.zip previous
+          test -x previous/Orca.app/Contents/MacOS/Orca
+      - name: Check isolated accounts
+        env:
+          CASE: ${{ matrix.cases }}
+          RUNNER_ENVIRONMENT_KIND: ${{ runner.environment }}
+        run: if [[ "$RUNNER_OS" == "macOS" ]]; then python3 config/scripts/desktop-check/check.py; else python config/scripts/desktop-check/check.py; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: desktop-proof
+          path: proof/
+          retention-days: 1
+          if-no-files-found: error
+  packaged:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_TELEMETRY_DISABLED: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Prepare isolated desktop
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          sudo apt-get update > apt.log 2>&1
+          sudo apt-get install -y bubblewrap dbus-x11 gnome-keyring libsecret-tools xvfb > packages.log 2>&1
+          bash config/scripts/desktop-check/kit-linux > kit.log 2>&1
+      - name: Verify previous release
+        run: |
+          curl -fsSL --retry 2 https://github.com/stablyai/orca/releases/download/v1.4.328/orca-linux.AppImage -o old
+          echo '8ad740e2e31d96ba45c25e322fd38d06d5e2041b41d978b5e1d9400e25ee8702  old' | sha256sum -c -
+          chmod +x old
+          ./old --appimage-extract > extract.log
+          mkdir -p dist
+          mv squashfs-root dist/old-app
+      - name: Package desktop
+        run: |
+          pnpm -C mobile install --frozen-lockfile > mobile.log 2>&1
+          bash config/scripts/desktop-check/package-linux
+      - name: Exercise desktop
+        run: |
+          code=0; timeout 1100 sudo env RUNNER_TEMP="$RUNNER_TEMP" bash config/scripts/desktop-check/start-linux all > exercise.log 2>&1 || code=$?; grep -E '^(PASS|FAIL|Verified both|Private bus|isolated step|private mount|Failure |Desktop diagnostics|Previous desktop|Current desktop|Captured |Miss )' exercise.log || true; exit $code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux-proof
+          path: ${{ runner.temp }}/kit/scripts/proof/
+          retention-days: 1
+  limits:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: macos-15
+            cases: journey
+          - image: windows-2025
+            cases: shared
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_TELEMETRY_DISABLED: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Build CLI
+        run: pnpm build:cli > cli.log 2>&1
+      - name: Build desktop
+        run: pnpm run build:electron-vite --mode e2e > build.log 2>&1
+      - name: Check isolated accounts
+        env:
+          CASE: ${{ matrix.cases }}
+          RUNNER_ENVIRONMENT_KIND: ${{ runner.environment }}
+        run: if [[ "$RUNNER_OS" == "macOS" ]]; then python3 config/scripts/limit-check/check.py; else python config/scripts/limit-check/check.py; fi
+      - name: Verify schedule retention, moves and account limits
+        if: always()
+        run: |
+          pnpm test src/main/acp/timeline/acp-antigravity-background-tasks.test.ts src/main/native-chat/agent-session-wire/host/testing/structured-agent-session-quiet-limit-switch.test.ts src/main/native-chat/agent-session-wire/recovery/structured-agent-session-account-switch-controller.test.ts src/main/native-chat/agent-session-wire/recovery/structured-agent-session-outgrown-child.test.ts src/main/native-chat/agent-session-wire/recovery/structured-agent-session-usage-limit-cap-and-superseded.test.ts src/main/providers/accounts/automatic-antigravity-account-switch.test.ts src/main/antigravity/accounts/native-account-quiet-restore.test.ts src/main/antigravity/accounts/agy-account-selection.test.ts src/main/runtime/session-lifecycle/projection/antigravity-running-pane-account-move.test.ts --maxWorkers=2 > cases.log 2>&1 || { grep -E '(FAIL|Test Files| Tests )' cases.log | head -30; exit 1; }
+          grep -Eo '[0-9]+ passed|[0-9]+ skipped' cases.log | tail -5 || true
+  limitslinux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_TELEMETRY_DISABLED: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Prepare isolated desktop
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          sudo apt-get update > apt.log 2>&1
+          sudo apt-get install -y bubblewrap dbus-x11 gnome-keyring libsecret-tools xvfb > packages.log 2>&1
+          bash config/scripts/limit-check/kit-linux > kit.log 2>&1
+      - name: Package desktop
+        run: |
+          pnpm -C mobile install --frozen-lockfile > mobile.log 2>&1
+          bash config/scripts/limit-check/package-linux
+      - name: Exercise limit recovery
+        run: |
+          mkdir -p dist/old-app
+          bash config/scripts/limit-check/run-linux

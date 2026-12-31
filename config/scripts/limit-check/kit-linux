@@ -1,0 +1,16 @@
+set -euo pipefail
+test "$KIND" = github-hosted
+kit=$RUNNER_TEMP/kit
+mkdir -p "$kit/io" "$kit/scripts/bin" "$kit/scripts/node_modules"
+cp "$(command -v node)" "$kit/scripts/bin/node"
+cp -r "$(realpath node_modules/playwright-core)" "$kit/scripts/node_modules/playwright-core"
+printf '#!/bin/bash\nexit 0\n' >"$kit/scripts/bin/xdg-open"
+chmod +x "$kit/scripts/bin/xdg-open"
+pin=config/scripts/limit-check/linux.json
+curl -fsS "$(jq -r .url "$pin")" -o "$kit/payload"
+echo "$(jq -r .sha512 "$pin")  $kit/payload" | sha512sum -c - >/dev/null
+tar -xOzf "$kit/payload" antigravity > "$kit/io/agy"
+chmod 755 "$kit/io/agy"
+cd "$kit/scripts"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture.invalid -addext 'subjectAltName=DNS:*.googleapis.com,DNS:*.google.com,DNS:*.googleusercontent.com,DNS:*.google,DNS:*.googleapis.com.cn,DNS:fixture.invalid' -keyout leaf.key -out leaf.pem
+cp leaf.pem ca.pem

@@ -1,0 +1,49 @@
+set -eu
+trap 'echo "isolated step failed at line $LINENO"' ERR
+umask 077
+cd /home/qa
+mkdir tmp run data .gemini
+test ! -e /run/user/1000/bus || exit 40
+test "$DBUS_SESSION_BUS_ADDRESS" = unix:path=/home/qa/run/private-bus
+test "$(ls /home)" = qa
+test "$(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ')" = lo
+test -z "${GNOME_KEYRING_CONTROL-}${SSH_AUTH_SOCK-}${WAYLAND_DISPLAY-}"
+dbus-daemon --config-file=/bus.conf --nofork --address="$DBUS_SESSION_BUS_ADDRESS" >bus.log 2>&1 &
+bus_pid=$!
+sleep .4
+test -S run/private-bus
+printf 'invented-pass' | gnome-keyring-daemon --unlock --components=secrets --control-directory=/home/qa/run/kr >kr.log 2>&1
+sleep .6
+bus_owner(){
+  gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetConnectionUnixProcessID "$1" | awk '{print $2+0}'
+}
+test "$(bus_owner org.freedesktop.DBus)" = "$bus_pid"
+key_pid=$(bus_owner org.freedesktop.secrets)
+test "$key_pid" -gt 1
+test "$(readlink /proc/$key_pid/exe)" = /usr/bin/gnome-keyring-daemon
+test "$(readlink /proc/$bus_pid/exe)" = /usr/bin/dbus-daemon
+for pid in "$key_pid" "$bus_pid"; do
+  tr '\0' '\n' </proc/$pid/environ | grep -qx HOME=/home/qa
+  tr '\0' '\n' </proc/$pid/environ | grep -qx XDG_RUNTIME_DIR=/home/qa/run
+done
+echo "Verified both service PIDs in private namespace"
+empty(){
+  gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets/aliases/default --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Items | grep -F '[]'
+}
+empty
+printf canary | secret-tool store --label=canary qa canary
+test "$(secret-tool lookup qa canary)" = canary
+secret-tool clear qa canary
+empty
+echo 'Private bus, keyring canary, no host home, loopback only verified'
+agy --version 2>&1 | grep -F 1.6.5
+python3 -I /provider.py ~/events 9441 >proxy.log 2>&1 &
+sleep .5
+set -o pipefail
+mkdir -p projects/demo
+git init -q projects/demo
+git -C projects/demo -c user.name=qa -c user.email=qa@example.invalid commit -q --allow-empty -m start
+Xvfb :77 -screen 0 1440x900x24 -nolisten tcp >xvfb.log 2>&1 &
+sleep 1
+cd /scripts
+node run.cjs /home/qa 9446

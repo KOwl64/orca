@@ -1,0 +1,4 @@
+// node cdp.cjs <port> <body>: runs body with p (page), pages, shot(name), wait(ms)
+const {chromium}=require('/scripts/node_modules/playwright-core');(async()=>{const b=await chromium.connectOverCDP('http://127.0.0.1:'+process.argv[2]);const pages=b.contexts().flatMap(c=>c.pages());const p=process.argv[2]==='9446'?pages.find(x=>/index.html/.test(x.url())||x.url().startsWith('file:'))||pages[0]:pages.find(x=>/^http:..127/.test(x.url()))||pages[0];const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const shot=async n=>{const s=await p.context().newCDPSession(p);const r=await Promise.race([s.send('Page.captureScreenshot',{format:'png'}),wait(8000)]);if(r)require('fs').writeFileSync('/evidence/'+n+'.png',Buffer.from(r.data,'base64'));return !!r};
+console.log(await eval('(async()=>{'+process.argv[3]+'})()'));process.exit(0)})().catch(e=>{console.error(String(e).slice(0,600));process.exit(1)})

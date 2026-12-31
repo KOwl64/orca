@@ -1,0 +1,13 @@
+set -eu
+diagnose(){
+ grep -Eio 'no space left on device|not found|permission denied|timed out|failed to download|out of memory|cannot find module|ERR_PNPM_[A-Z_]+' "$1" |sort -u
+ exit 1
+}
+export CARGO_BUILD_JOBS=2 GOMAXPROCS=2 RAYON_NUM_THREADS=2
+for step in build:desktop:assets build:native ensure:electron-runtime build:desktop:bun-aot; do
+ echo "$step"
+ pnpm "$step" > build.log 2>&1 || diagnose build.log
+done
+export ORCA_BUNDLED_BUN_AOT_RUNTIME=$PWD/out/desktop-bun-aot/orca-runtime
+pnpm exec electron-builder --config config/electron-builder.config.cjs --dir --publish never > package.log 2>&1 || diagnose package.log
+test -x dist/linux-unpacked/resources/bin/orca-terminal-host

@@ -1,0 +1,156 @@
+set -eu
+trap 'echo "isolated step failed at line $LINENO"' ERR
+umask 077
+cd /home/qa
+mkdir tmp run data .gemini
+test ! -e /run/user/1000/bus || exit 40
+test "$DBUS_SESSION_BUS_ADDRESS" = unix:path=/home/qa/run/private-bus
+test "$(ls /home)" = qa
+test "$(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ')" = lo
+test -z "${GNOME_KEYRING_CONTROL-}${SSH_AUTH_SOCK-}${WAYLAND_DISPLAY-}"
+dbus-daemon --config-file=/bus.conf --nofork --address="$DBUS_SESSION_BUS_ADDRESS" >bus.log 2>&1 &
+bus_pid=$!
+sleep .4
+test -S run/private-bus
+printf 'invented-pass' | gnome-keyring-daemon --unlock --components=secrets --control-directory=/home/qa/run/kr >kr.log 2>&1
+sleep .6
+bus_owner(){
+  gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetConnectionUnixProcessID "$1" | awk '{print $2+0}'
+}
+test "$(bus_owner org.freedesktop.DBus)" = "$bus_pid"
+key_pid=$(bus_owner org.freedesktop.secrets)
+test "$key_pid" -gt 1
+test "$(readlink /proc/$key_pid/exe)" = /usr/bin/gnome-keyring-daemon
+test "$(readlink /proc/$bus_pid/exe)" = /usr/bin/dbus-daemon
+for pid in "$key_pid" "$bus_pid"; do
+  tr '\0' '\n' </proc/$pid/environ | grep -qx HOME=/home/qa
+  tr '\0' '\n' </proc/$pid/environ | grep -qx XDG_RUNTIME_DIR=/home/qa/run
+done
+echo "Verified both service PIDs in private namespace"
+empty(){
+  gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets/aliases/default --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Items | grep -F '[]'
+}
+empty
+printf canary | secret-tool store --label=canary qa canary
+test "$(secret-tool lookup qa canary)" = canary
+secret-tool clear qa canary
+empty
+echo 'Private bus, keyring canary, no host home, loopback only verified'
+agy --version 2>&1 | grep -F 1.6.5
+python3 -I /provider.py ~/google.jsonl 9441 >proxy.log 2>&1 &
+sleep .5
+dcdp(){ node /cdp.cjs 9445 "$1"; }
+ocdp(){ node /cdp.cjs 9446 "$1"; }
+stoporca(){ node -e "const {chromium}=require('/scripts/node_modules/playwright-core');chromium.connectOverCDP('http://127.0.0.1:9446').then(async b=>{const s=await b.newBrowserCDPSession();await s.send('Browser.close').catch(()=>{});process.exit(0)})"; for i in $(seq 30); do [ -d /proc/$(cat orca.pid) ] || break; sleep 0.5; done; [ -d /proc/$(cat orca.pid) ] && echo "still running" || echo "orca quit gracefully"; }
+rpc(){ ocdp "return JSON.stringify(await p.evaluate(([m,a])=>api.runtime.call({method:m,params:a}),['$1',$2]))"; }
+idof(){ rpc accounts.antigravityList "{runtime:'host'}" | jq -r --arg e "$1@example.invalid" '.result.accounts[]|select(.email==$e)|.id'; }
+nused(){ jq -r 'select((.path//"")|test("streamGenerate"))|.who' google.jsonl | wc -l; }
+used(){ jq -r 'select((.path//"")|test("streamGenerate"))|.who' google.jsonl | tail -n +$(( ${1:-0}+1 )) | sort | uniq -c | tr '\n' ' '; }
+set -o pipefail
+mkdir -p projects/demo
+git init -q projects/demo
+git -C projects/demo -c user.name=qa -c user.email=qa@example.invalid commit -q --allow-empty -m start
+Xvfb :77 -screen 0 1440x900x24 -nolisten tcp >xvfb.log 2>&1 &
+sleep 1
+flags=(--no-sandbox --disable-gpu --ozone-platform=x11 --proxy-server=http://127.0.0.1:9441 '--proxy-bypass-list=localhost;127.0.0.1')
+fingerprint(){
+  { for a in antigravity antigravity-unified; do secret-tool lookup service gemini username "$a" 2>/dev/null || true; done
+    find .gemini -type f \( -name '*oauth-token*' -o -name antigravity-unified-session \) -exec sha256sum {} + | sort; } | sha256sum
+}
+(sleep 1; echo cd-desk; sleep 2; echo 1; sleep 1) | AGY_UNIFIED_LOGIN=1 timeout 30 agy login --no-browser >tmp/legacy.log 2>&1 || true
+secret-tool lookup service gemini username antigravity-unified | grep -q .
+base=$(fingerprint)
+check(){ test "$(fingerprint)" = "$base" || { echo 'DESKTOP CHANGED'; exit 78; }; echo "same desktop login after $1"; }
+start(){
+  ORCA_E2E_USER_DATA_DIR=$HOME/data ORCA_E2E_HOME_DIR=$HOME /opt/orca/orca-ide "${flags[@]}" --user-data-dir="$HOME/data" --remote-debugging-port=9446 --password-store=gnome-libsecret >>orca.log 2>&1 &
+  echo $! >orca.pid
+  for i in $(seq 45); do sleep .5; rpc accounts.antigravityList "{runtime:'host'}" 2>rpc.err |jq -e '.ok' >/dev/null && break; done
+  test -d /proc/$(cat orca.pid)
+  check startup
+}
+list(){ rpc accounts.antigravityList "{runtime:'host'}"; }
+add(){
+  local row='' f
+  if [ "$2" = repair ]; then row=",accountId:'$(idof "$1")',signInAgain:true"; fi
+  f=$(rpc accounts.antigravityChatSignInStart "{intent:'changeAccount'$row}" |jq -er '.result.flowId')
+  sleep 3
+  rpc accounts.antigravityChatSignInComplete "{flowId:'$f',callbackUrl:'cd-$1'}" | jq -e '.ok'
+  sleep 4
+  test -n "$(idof "$1")" || { echo 'missing row'; exit 72; }
+  check "$2 $1"
+}
+sel(){
+  local v=null
+  if [ "$1" != desk ]; then v="'$(idof "$1")'"; fi
+  rpc accounts.antigravitySelect "{target:{runtime:'host'},accountId:$v,runningSessions:'keep'}" |jq -e '.ok' || { echo 'selection failed'; exit 71; }
+  check "select $1"
+}
+turn(){
+  local n=$(nused) expected=$1 kind=$2
+  echo "running $kind $expected"
+  if [ "$kind" = term ]; then
+    orca-ide terminal create --worktree path:/home/qa/projects/demo --command "agy -p 'Reply OK' --output-format json > /home/qa/tmp/$expected.out 2>/home/qa/tmp/$expected.err" --json 2>term.err |jq -e '.ok'
+  elif [ ! -s tmp/chat.id ]; then
+    orca-ide agent launch --agent antigravity --worktree path:/home/qa/projects/demo --surface chat --prompt "Reply OK" --json 2>chat.err |jq -er .result.outcome.sessionId >tmp/chat.id
+  else
+    orca-ide agent send "$(cat tmp/chat.id)" "Reply OK" --json 2>send.err |jq -e .ok
+  fi
+  for i in $(seq 35); do sleep .7; if [ "$(nused)" -gt "$n" ]; then break; fi; done
+  sleep 1
+  used "$n" |grep -qw "$expected" || { echo 'no matching provider turn'; return 1; }
+  check "$kind $expected"
+}
+start
+orca-ide repo add --path ~/projects/demo --json 2>repo.err | jq -e .ok
+for name in one two three; do add "$name" add; done
+for name in one two three desk; do sel "$name"; turn "$name" term; turn "$name" chat; done
+sel one
+turn one chat
+wait_payer(){
+  local v=$1 from=$2 kind=$3
+  for i in $(seq 25); do sleep .8; if used "$from" |grep -qw "$v"; then echo "$kind payer $v verified"; check "$kind"; return; fi; done
+  echo "NO PAYER for $kind"; return 1
+}
+n=$(nused)
+rpc bots.create "{name:'Sample',agent:'antigravity'}" | jq -e .ok
+wait_payer one "$n" bot
+sleep 2
+n=$(nused)
+parent=$(cat tmp/chat.id)
+rpc settings.update "{agentDefaultSurface:'chat'}" | jq -e .ok
+orca-ide terminal create --worktree path:/home/qa/projects/demo --command 'orca-ide orchestration worker-start --agent antigravity --worktree current --spec "Reply OK" --json >/home/qa/tmp/worker.json 2>/home/qa/tmp/worker.err' --json 2>term.err |jq -e '.ok'
+wait_payer one "$n" worker
+for i in $(seq 25); do sleep .5; test -s tmp/worker.json && break; done
+jq -c '.result|[.state,.mode,.blockedReason]' tmp/worker.json
+n=$(nused)
+tid=$(orca-ide automations create --name Example --trigger daily --prompt "Reply OK" --bot Sample --json 2>create.err | jq -er '.result.automation.id')
+orca-ide automations run "$tid" --json 2>run.err |jq -e '.ok'
+wait_payer one "$n" task
+sleep 3
+rpc settings.update "{automaticAccountSwitching:true,nativeChatAutoContinueAfterUsageLimit:true}" | jq -e .ok
+: >limit-one
+: >limit-two
+n=$(nused)
+orca-ide agent send "$parent" "Reply OK" --json 2>mail.err |jq -e .ok
+orca-ide terminal create --worktree path:/home/qa/projects/demo --command "orca-ide orchestration send --to orca_session_id:$parent --type question --subject Question --body waiting-mail-mark --json >/home/qa/tmp/mail.json 2>/home/qa/tmp/mail.err" --json 2>term.err |jq -e '.ok'
+mailed(){ jq -r 'select((.path//"")|test("streamGenerate"))|select((.mail//0)>0)|"\(.who) \(.mail)"' google.jsonl; }
+for i in $(seq 110); do sleep 2; if used "$n" | grep -qw three; then break; fi; done
+printf 'Limit request trace '
+jq -r 'select((.path//"")|test("streamGenerate"))|.who' google.jsonl |tail -n +$((n+1)) |grep -E '^(one|two|three|desk)$'|uniq -c || true
+used "$n" |grep -qw three
+check 'limit exercise'
+list |jq -e '.result | .selectedAccountId as $s | any(.accounts[]; .id==$s and .email=="three@example.invalid")'
+for i in $(seq 60); do mailed |grep -q '^three' && break; sleep 1; done
+jq -c '[.ok,.error.code]' tmp/mail.json || true
+echo "Mail trace $(mailed |uniq -c |tr '\n' ';')"
+mailed |grep -q '^three' || { echo 'no matching mail'; exit 73; }
+sleep 12
+k=$(nused)
+orca-ide agent send "$parent" "Reply OK" --json 2>mail2.err |jq -e .ok
+for i in $(seq 35); do sleep .7; [ "$(nused)" -gt "$k" ] && break; done
+sleep 1
+echo "Mail count in the last request $(jq -r 'select((.path//"")|test("streamGenerate"))|.mail' google.jsonl |tail -n 1)"
+used "$k" |grep -qw three
+echo 'same chat took the waiting mail and another message on three'
+stoporca
+check shutdown

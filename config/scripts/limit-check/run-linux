@@ -1,0 +1,10 @@
+set -eu
+rc=0
+for name in all; do
+ echo "Starting $name"
+ out=$RUNNER_TEMP/$name.log
+ timeout 550 sudo env RUNNER_TEMP="$RUNNER_TEMP" bash config/scripts/limit-check/start-linux "$name" >"$out" 2>&1 || { echo "Failed $name"; rc=1; }
+ grep -E '^(same |Private bus|Verified both|Computer alone|stable |running |completed |bot payer|task payer|worker payer|Limit request|isolated step|no matching|NO PAYER|selection failed|missing row|Mail |agy 1|[ ]+[0-9]+ (two|three))' "$out" | head -120 || true
+ if grep -q 'private mount failed' "$out"; then echo 'Namespace creation failed'; grep -Eio 'operation not permitted|no such file or directory|permission denied|creating new namespace failed|invalid argument|unknown option|read-only file system' "$out" |sort -u; fi
+done
+exit "$rc"

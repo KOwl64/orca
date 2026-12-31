@@ -1,0 +1,37 @@
+set -euo pipefail
+if [ "${1:-}" != inside ]; then
+  exec unshare --mount --pid --net --ipc --fork --kill-child --mount-proc --propagation private bash "$0" inside "$1"
+fi
+trap 'echo "private mount failed at line $LINENO"' ERR
+d=$PWD/config/scripts/desktop-check
+kit=$RUNNER_TEMP/kit
+uid=$SUDO_UID
+gid=$SUDO_GID
+ip link set lo up
+mount -t tmpfs tmpfs /opt
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /dev/shm
+mkdir -p /opt/old /opt/orca /opt/agy /scripts
+mount --bind "$PWD/dist/old-app" /opt/old
+mount --bind "$PWD/dist/linux-unpacked" /opt/orca
+mount --bind "$kit/io" /opt/agy
+mount --bind "$kit/scripts" /scripts
+cp "$d/bus.conf" /bus.conf
+cp "$d/inside-$2" /inside
+cp "$d/run.cjs" /scripts/run.cjs
+cp "$d/linux-provider.py" /provider.py
+sed "s|^runner:[^:]*:$uid:$gid:[^:]*:[^:]*:|qa:x:$uid:$gid:qa:/home/qa:|" /etc/passwd >/opt/passwd
+mount --bind /opt/passwd /etc/passwd
+cd /
+mount -t tmpfs tmpfs /home
+install -m 700 -o "$uid" -g "$gid" -d /home/qa
+cd /home/qa
+ulimit -c 0
+exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs env -i \
+ DISPLAY=:77 HOME=/home/qa USER=qa SHELL=/bin/bash LANG=C.UTF-8 TERM=xterm-256color \
+ PATH=/scripts/bin:/usr/sbin:/opt/agy:/opt/orca/resources/bin:/usr/bin TMPDIR=/home/qa/tmp XDG_RUNTIME_DIR=/home/qa/run DBUS_SESSION_BUS_ADDRESS=unix:path=/home/qa/run/private-bus \
+ ORCA_USER_DATA_PATH=/home/qa/data ORCA_BACKGROUND_LAUNCH=1 AGY_CLI_DISABLE_AUTO_UPDATE=true \
+ BROWSER=/scripts/bin/xdg-open SSL_CERT_FILE=/scripts/ca.pem NODE_EXTRA_CA_CERTS=/scripts/ca.pem \
+ HTTP_PROXY=http://127.0.0.1:9441 HTTPS_PROXY=http://127.0.0.1:9441 NO_PROXY=localhost,127.0.0.1 \
+ /bin/bash /inside
