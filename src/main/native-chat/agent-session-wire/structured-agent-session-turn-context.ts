@@ -97,6 +97,13 @@ export type StructuredAgentSessionTurnContext = {
     message: AgentJournalMessageItem,
     joins: boolean
   ) => Promise<{ text: string; given: () => void } | null>
+  /** How to answer agent mail, for mail to a chat whose `context` (`agentSessionInstructionsContext`)
+   *  doesn't hold it. Rides on a running turn too. Null adds nothing. */
+  mailRule?: (
+    sessionId: string,
+    message: AgentJournalMessageItem,
+    context: string
+  ) => { text: string; given: () => void } | null
   /** A person's message started a turn, whether or not it carries the plan (attachments don't). */
   handedOver?: (sessionId: string, message: AgentJournalMessageItem) => void
   /** Releases host-scoped background watchers and timers on runtime teardown. */

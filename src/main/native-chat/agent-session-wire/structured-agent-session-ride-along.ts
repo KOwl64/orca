@@ -80,6 +80,7 @@ export function structuredAgentSessionRideAlong(
   let results: AutomationResultNote[] = []
   let mentions: string | null = null
   let writer: { text: string; given: () => void } | null = null
+  let mailRule: { text: string; given: () => void } | null = null
   let limitedWorkflows: string[] = []
   /** The provider context the plan was read against; its receipt lands only in that one. */
   let context: string | null = null
@@ -135,6 +136,7 @@ export function structuredAgentSessionRideAlong(
       plan = read
       mentions = named ?? null
       writer = written ?? null
+      mailRule = ctx.turnContext?.mailRule?.(ctx.sessionId, body, context ?? '') ?? null
       limitedWorkflows = limited
       results = await carriedAutomationResults(ctx.journal, scope, submission, personal, body)
       await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
@@ -178,6 +180,7 @@ export function structuredAgentSessionRideAlong(
         catchUp?.text,
         mentions,
         writer?.text,
+        mailRule?.text,
         ...limitedWorkflows,
         source && !isPromptCommand(body) ? source : null
       ].filter((part): part is string => !!part)
@@ -239,6 +242,7 @@ export function structuredAgentSessionRideAlong(
         (ctx.turnContext?.compactionGeneration?.(ctx.sessionId) ?? 0) !== compactionGen
       if (!compacted) {
         writer?.given()
+        mailRule?.given()
       }
       if (!plan) {
         return

@@ -33,6 +33,7 @@ import type { TurnEndedVerdict } from '../../native-chat/agent-session-wire/stru
 import type { BotChatJournal } from '../turns/bot-turn-rows'
 import { createBotOwnSkillsTurnSync } from '../skills/bot-own-skills-turn-sync'
 import type { BotWriterLines } from '../turns/bot-writer-line'
+import { createAgentMailRuleNotes } from '../turns/agent-mail-rule-note'
 import type { BotTurnNotes } from '../turns/bot-turn-notes'
 import { botFirstRun } from '../turns/bot-first-run'
 import { botOwnSkillFolders } from '../skills/bot-own-skills'
@@ -262,6 +263,9 @@ export function botStructuredSessionWiring(
       offline
     }
   }
+  const mailRule = createAgentMailRuleNotes((sessionId) =>
+    Boolean(turnContext.launchedInstructions?.(sessionId))
+  )
   const mentions = createBotSessionMentions({ botById, ...deps })
   const sessionInstructions = createBotSessionInstructionsResolver(turnContext, deps)
   return {
@@ -368,12 +372,15 @@ export function botStructuredSessionWiring(
         ),
       mentions,
       writerLine: deps.writerLines?.line,
+      mailRule: mailRule.note,
       compacted: (sessionId, ...context) => {
         deps.writerLines?.forget(sessionId)
+        mailRule.forget(sessionId)
         turnContext.compacted?.(sessionId, ...context)
       },
       unrun: (sessionId, id) => {
         deps.writerLines?.forget(sessionId)
+        mailRule.forget(sessionId)
         return turnContext.unrun?.(sessionId, id)
       },
       handedOver: (sessionId, message) => {
