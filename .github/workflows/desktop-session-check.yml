@@ -1,0 +1,54 @@
+name: Desktop session check
+on:
+  push:
+    branches: [tmp/desktop-review-e82b93d]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        revision: [e82b93dec580d202aa7709e19057975094a2fdd3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      APP_COMMIT: ${{ matrix.revision }}
+      CASE: inherited
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: cp -r .github/app-check "$RUNNER_TEMP/app-check"
+      - uses: actions/checkout@v6
+        with: { ref: '${{ matrix.revision }}', persist-credentials: false }
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          restore-xterm-build: 'true'
+          native-runtime: electron
+          persist-native-cache: 'false'
+      - run: pnpm run build:cli && pnpm run build:electron-vite
+      - name: Check short panes
+        run: |
+          cp "$RUNNER_TEMP/app-check/Probe.fixture.tsx" src/renderer/src/components/status-bar/accounts/
+          node "$RUNNER_TEMP/app-check/check.mjs"
+      - name: Exercise desktop
+        if: always()
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$APP_COMMIT"
+          test -x /usr/bin/gnome-keyring-daemon || (sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y gnome-keyring)
+          script="$RUNNER_TEMP/app-check"
+          mkdir -p "$script/none"
+          rc=0
+          for flow in chat sleep keep off extra;do
+            run="$RUNNER_TEMP/out/$flow/$CASE"
+            mkdir -p "$run/home" "$run/run"
+            chmod 700 "$run/run"
+            sudo unshare -n bash -c 'ip link set lo up; exec "$@"' _ sudo -u "$(id -un)" env -i PATH="$PATH" USER="$(id -un)" LOGNAME="$(id -un)" HOME="$run/home" XDG_RUNTIME_DIR="$run/run" XDG_DATA_DIRS="$script/none" XDG_CONFIG_HOME="$run/home/.config" XDG_DATA_HOME="$run/home/.local/share" LANG=C.UTF-8 RUNNER_TEMP="$RUNNER_TEMP" APP_COMMIT="$APP_COMMIT" FLOW="$flow" CASE="$CASE" ORCA_BACKGROUND_LAUNCH=1 dbus-run-session --config-file="$script/bus.conf" -- bash "$script/key.sh" xvfb-run -a -s "-screen 0 1440x960x24 -nolisten tcp" node "$script/cross.mjs" || rc=1
+          done
+          exit "$rc"
