@@ -1,0 +1,78 @@
+name: Linux desktop check
+
+on:
+  push:
+    branches:
+      - linux-desktop-check-1231
+
+permissions:
+  contents: read
+
+jobs:
+  linux-desktop-check:
+    name: Linux desktop check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install headless UI and keyring packages
+        run: |
+          bash .github/scripts/install-ubuntu-apt-packages.sh xvfb dbus gnome-keyring libsecret-tools
+
+      - name: Install dependencies for Electron
+        uses: ./.github/actions/install-node-dependencies
+        with:
+          restore-xterm-build: 'true'
+          native-runtime: electron
+          persist-native-cache: 'false'
+          cache-electron-package: 'true'
+
+      - name: Stage packaged terminal host
+        run: |
+          set -euo pipefail
+          mkdir -p check-results /tmp/linux-desktop-check/deb
+          DEB_URL="https://github.com/stablyai/orca-hourly/releases/download/v1.4.329-hourly.202612310401/orca-ide_1.4.329-hourly.202612310401_amd64.deb"
+          DEB_PATH="/tmp/linux-desktop-check/orca-hourly.deb"
+          curl -fsSL "$DEB_URL" -o "$DEB_PATH"
+          echo "97be102b900f4eac6172f04e190c6c47aae9f356cab0c55bdd06af8e99811225  $DEB_PATH" | sha256sum -c -
+          dpkg-deb -x "$DEB_PATH" /tmp/linux-desktop-check/deb
+          HOST_BIN="$(find /tmp/linux-desktop-check/deb -type f -name orca-terminal-host | head -n 1)"
+          test -x "$HOST_BIN"
+          echo "59bdc85a5d1bc7b27921fb18a39ad7f97e50b2735178b95bd3b865266b68cdbf  $HOST_BIN" | sha256sum -c -
+          for target in \
+            native/orca-terminal-host/.build/linux-x64-glibc/orca-terminal-host \
+            native/orca-terminal-host/.build/linux-x64/orca-terminal-host; do
+            mkdir -p "$(dirname "$target")"
+            cp "$HOST_BIN" "$target"
+            chmod +x "$target"
+          done
+          sha256sum "$HOST_BIN" native/orca-terminal-host/.build/linux-x64-glibc/orca-terminal-host > check-results/host-checksum.txt
+          cat check-results/host-checksum.txt
+
+      - name: Build desktop bundle, CLI, and synthetic stand-in
+        run: |
+          set -euo pipefail
+          pnpm run build:electron-vite
+          pnpm run build:cli
+          mkdir -p /tmp/linux-desktop-check/agy-bin
+          pnpm exec bun build --compile --outfile /tmp/linux-desktop-check/agy-bin/agy .github/linux-desktop-check/standin.mjs
+          chmod +x /tmp/linux-desktop-check/agy-bin/agy
+          sha256sum /tmp/linux-desktop-check/agy-bin/agy > check-results/standin-checksum.txt
+
+      - name: Run Linux desktop checks
+        run: |
+          bash .github/linux-desktop-check/run-all.sh check-results
+
+      - name: Upload check results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-desktop-check-results
+          path: check-results/
+          retention-days: 1
+          if-no-files-found: warn
