@@ -41,7 +41,12 @@ jobs:
           curl -fsSL "$DEB_URL" -o "$DEB_PATH"
           echo "97be102b900f4eac6172f04e190c6c47aae9f356cab0c55bdd06af8e99811225  $DEB_PATH" | sha256sum -c -
           dpkg-deb -x "$DEB_PATH" /tmp/linux-desktop-check/deb
-          HOST_BIN="$(find /tmp/linux-desktop-check/deb -type f -name orca-terminal-host | head -n 1)"
+          HOST_BIN="$(find /tmp/linux-desktop-check/deb -type f -name 'orca-terminal-host' -print -quit)"
+          if [ -z "$HOST_BIN" ]; then
+            find /tmp/linux-desktop-check/deb -maxdepth 5 >&2
+            exit 1
+          fi
+          chmod +x "$HOST_BIN"
           test -x "$HOST_BIN"
           echo "59bdc85a5d1bc7b27921fb18a39ad7f97e50b2735178b95bd3b865266b68cdbf  $HOST_BIN" | sha256sum -c -
           for target in \
