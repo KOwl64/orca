@@ -1,0 +1,83 @@
+name: Usage hover check
+on:
+  push:
+    branches: [usage-hover-hosted-check-4]
+permissions:
+  contents: read
+concurrency:
+  group: usage-hover-check-4
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        part: [list-pr, list-nowait, speed]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+      ORCA_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+      VITE_EXPOSE_STORE: 'true'
+      BASE: 1618798c50241aab9796edf235742494a7739a12
+      HEAD_SHA: 388534627227bc5af405e2cd2c9146e911eda238
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Build
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          git diff --quiet HEAD~1 HEAD -- src
+          test "$(git rev-parse HEAD~1)" = "$HEAD_SHA"
+          build() { pnpm run build:electron-vite --mode e2e > "build-$1.log" 2>&1 || { tail -40 "build-$1.log"; exit 1; }; pnpm run build:cli > cli.log 2>&1 || { tail -40 cli.log; exit 1; }; mv out "out-$1"; }
+          F=src/renderer/src/components/status-bar/usage/UsageReadingTooltip.tsx
+          if [ "$PART" != list-nowait ]; then build pr; fi
+          if [ "$PART" != list-pr ]; then
+            sed -i 's/skipDelayDuration: 300/skipDelayDuration: 0/' $F; git diff --stat; build nowait; git checkout HEAD -- src
+          fi
+          if [ "$PART" = speed ]; then
+            git fetch --no-tags --depth=1 origin ea979a4828c8aed4a08040a836232c3984a59bca
+            git checkout ea979a4828c8aed4a08040a836232c3984a59bca -- $F
+            build old; git checkout HEAD -- src
+          fi
+      - name: Run
+        env:
+          SKIP_BUILD: '1'
+          ORCA_BACKGROUND_LAUNCH: '0'
+          PART: ${{ matrix.part }}
+          HOVER_OUT: ${{ github.workspace }}/hover-out
+        run: |
+          XV=''; PROJECT=electron-headful
+          if [ "$RUNNER_OS" = Linux ]; then XV='xvfb-run -a'; fi
+          if [ "$RUNNER_OS" = macOS ]; then PROJECT=electron-headless; fi
+          run() {
+            mv "out-$1" out
+            HOVER_TAG="$1" $XV pnpm exec playwright test tests/e2e/desktop/usage-hover-check.spec.ts --config tests/playwright.config.ts --project=$PROJECT --workers=1 --reporter=line -g "$2" || echo "RUN FAILED $1 $2"
+            mv out "out-$1"
+          }
+          if [ "$PART" = speed ]; then
+            for i in 1 2 3; do run old speed; run pr speed; run nowait speed; done
+          else
+            run "${PART#list-}" "list labels"
+          fi
+          cat hover-out/*.jsonl
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hover-${{ runner.os }}-${{ matrix.part }}
+          path: hover-out/
+          retention-days: 1
