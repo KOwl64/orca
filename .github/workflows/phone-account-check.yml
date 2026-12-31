@@ -1,0 +1,38 @@
+name: Phone account checks
+on:
+  push:
+    branches: [check-phone-refresh-1231c]
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      TEST_BROWSER: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Build phone page
+        run: |
+          pnpm -C mobile install --frozen-lockfile > install.log 2>&1
+          pnpm build:mobile-web > build.log 2>&1
+      - name: Check accounts and native chat
+        run: |
+          mkdir proof
+          timeout 200 node config/scripts/phone-check/phone.mjs > phone.log 2>&1 || { grep -E '^Verified |Error' phone.log | head -20; exit 1; }
+          grep '^Verified ' phone.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: phone-proof
+          path: proof/
+          retention-days: 1
+          if-no-files-found: error
