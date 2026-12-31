@@ -5,6 +5,9 @@
 set -euo pipefail
 tag="${1:-qa}"; shift || true
 cd "$(git rev-parse --show-toplevel)"
+# The factory's scripts put Homebrew first on PATH, where an older pnpm may live; the repo pins its pnpm
+# in packageManager, so use the corepack shim (the pinned version) when there is one.
+if command -v corepack >/dev/null 2>&1; then export PATH="$(dirname "$(command -v corepack)"):$PATH"; fi
 if [ ! -d node_modules ]; then pnpm install --frozen-lockfile; fi
 export ORCA_BACKGROUND_LAUNCH=1
 pnpm run ensure:electron-runtime
