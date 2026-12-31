@@ -89,9 +89,12 @@ async function terminal(name, bin) {
       ...(win ? {} : { shellOverride: '/bin/sh' })
     })
     await new Promise((r) => setTimeout(r, win ? 4000 : 500))
-    client.notify('write', { sessionId: 's1', data: 'echo "ab""cd-$(6*7)$((6*7))"\r' })
+    client.notify('write', {
+      sessionId: 's1',
+      data: win ? 'echo "cd-$(6*7)"\r' : 'echo "cd-$((6*7))"\r'
+    })
     const end = Date.now() + 30000
-    while (!/abcd-|ab""cd-42|abcd/.test(out.replace(/echo[^\r\n]*/g, ''))) {
+    while (!/cd-42/.test(out)) {
       if (Date.now() > end) {
         throw new Error(`no answer: ${JSON.stringify(out.slice(-600))}`)
       }
