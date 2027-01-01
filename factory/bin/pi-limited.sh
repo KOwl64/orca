@@ -5,18 +5,35 @@
 . "$(dirname "$0")/../config.sh" 2>/dev/null || true
 provider="${1:-nous}"
 probe_min="${FACTORY_CODEX_PROBE_MIN:-60}"
-pi_bin="${PI_BIN:-$(command -v pi 2>/dev/null || true)}"
-[ -n "$pi_bin" ] || pi_bin="$HOME/.local/bin/pi"
-if [ ! -x "$pi_bin" ]; then
-	echo "pi: command not found" >&2
-	exit 0
+# Several pi installs can exist: the newer one in ~/.local/bin supports `auth check --no-refresh`,
+# while an older Homebrew pi fails it. Prefer ~/.local/bin/pi, then probe every pi on PATH.
+if [ -n "${PI_BIN:-}" ]; then
+	candidates="$PI_BIN"
+else
+	candidates="$HOME/.local/bin/pi"
+	oldifs="$IFS"; IFS=:
+	for d in $PATH; do
+		[ -n "$d" ] && [ -x "$d/pi" ] && candidates="$candidates
+$d/pi"
+	done
+	IFS="$oldifs"
 fi
-# The Orca automation runtime can start with a minimal PATH; pi is a node script and node sits beside it.
-pi_dir="$(dirname "$pi_bin")"
-case ":$PATH:" in *":$pi_dir:"*) ;; *) PATH="$pi_dir:$PATH" ;; esac
-export PATH
-if ! out="$("$pi_bin" auth check --provider "$provider" --no-refresh 2>&1)"; then
-	echo "pi provider $provider not ready: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-160)" >&2
+base_path="$PATH" pi_bin="" out="" why="" seen=""
+while IFS= read -r cand; do
+	[ -n "$cand" ] || continue
+	case ":$seen:" in *":$cand:"*) continue ;; esac
+	seen="$seen:$cand"
+	[ -x "$cand" ] || continue
+	# The Orca automation runtime can start with a minimal PATH; pi is a node script and node sits beside it.
+	dir="$(dirname "$cand")"
+	PATH="$dir:$base_path"; export PATH
+	out="$("$cand" auth check --provider "$provider" --no-refresh 2>&1 </dev/null)" || { [ -n "$why" ] || why="$out"; continue; }
+	pi_bin="$cand"; break
+done <<EOF
+$candidates
+EOF
+if [ -z "$pi_bin" ]; then
+	echo "pi provider $provider not ready: $(printf '%s' "${why:-pi: command not found}" | tr '\n' ' ' | cut -c1-160)" >&2
 	exit 0
 fi
 exec python3 -I - "$probe_min" "$provider" "${PI_SESSIONS_DIR:-$HOME/.pi/agent/sessions}" <<'PY'
