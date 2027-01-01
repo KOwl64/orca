@@ -1,4 +1,5 @@
 import { waitForPromiseWithSignal } from '#shared/concurrency/abort-signal-reason'
+import { homedir } from 'node:os'
 import { isAbsolute, posix, win32 } from 'node:path'
 import type { GlobalSettings } from '#shared/settings/global-settings-types'
 import type { TuiAgent } from '#shared/agent-launch/catalog/tui-agent'
@@ -74,6 +75,31 @@ export type StructuredAgentCommandSettings = Partial<
 >
 type CommandSettings = StructuredAgentCommandSettings
 type CommandOptions = NonNullable<Parameters<typeof resolveExecutableCommand>[1]>
+
+/**
+ * Pi's factory probe and RPC launcher share one selection rule (#18): prefer the user's
+ * ~/.local/bin/pi, then the first executable pi on PATH. Keep in sync with factory/bin/pi-limited.sh.
+ */
+function preferPiUserInstall(agent: string, options: CommandOptions): CommandOptions {
+  const platform = options.platform ?? process.platform
+  if (agent !== 'pi' || platform === 'win32') {
+    return options
+  }
+  const homePath = options.homePath ?? homedir()
+  const localBin = posix.join(homePath, '.local', 'bin')
+  const rawPath = options.pathEnv
+  if (rawPath === null || rawPath === undefined) {
+    return { ...options, pathEnv: localBin }
+  }
+  const entries = rawPath.split(posix.delimiter)
+  if (entries[0] === localBin) {
+    return options
+  }
+  return {
+    ...options,
+    pathEnv: [localBin, ...entries.filter((entry) => entry !== localBin)].join(posix.delimiter)
+  }
+}
 
 function resolveOverride(
   agent: TuiAgent,
@@ -197,13 +223,14 @@ export function resolveStructuredAgentCommand(
   options: CommandOptions = {},
   stock: { command?: string; resolve?: typeof resolveCliCommand } = {}
 ): StructuredAgentCommand {
+  const selected = preferPiUserInstall(agent, options)
   if (!isTuiAgent(agent) || !hasExplicitTuiLaunchCommand(settings, agent)) {
     // WSL PATH may contain drive-mounted Windows shims after native entries.
     const command = stock.command ?? agent
-    const resolved = resolveGuestNativeProgram(command, options, stock.resolve)
-    return finalizeStockCommand(agent, command, resolved, options)
+    const resolved = resolveGuestNativeProgram(command, selected, stock.resolve)
+    return finalizeStockCommand(agent, command, resolved, selected)
   }
-  return finalizeOverride(agent, settings, options, resolveOverride(agent, settings, options))
+  return finalizeOverride(agent, settings, selected, resolveOverride(agent, settings, selected))
 }
 
 /** Async counterpart to resolveStructuredAgentCommand, keeping PATH stats off the main thread. */
@@ -213,21 +240,22 @@ export async function resolveStructuredAgentCommandAsync(
   options: CommandOptions = {},
   stock: { command?: string; resolve?: typeof resolveCliCommandAsync } = {}
 ): Promise<StructuredAgentCommand> {
+  const selected = preferPiUserInstall(agent, options)
   if (!isTuiAgent(agent) || !hasExplicitTuiLaunchCommand(settings, agent)) {
     const command = stock.command ?? agent
     const resolved = await resolveGuestNativeProgramAsync(
       command,
-      options,
+      selected,
       undefined,
       stock.resolve
     )
-    return finalizeStockCommand(agent, command, resolved, options)
+    return finalizeStockCommand(agent, command, resolved, selected)
   }
   return finalizeOverride(
     agent,
     settings,
-    options,
-    await resolveOverrideAsync(agent, settings, options)
+    selected,
+    await resolveOverrideAsync(agent, settings, selected)
   )
 }
 

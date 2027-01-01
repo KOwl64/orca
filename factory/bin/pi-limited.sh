@@ -6,32 +6,32 @@
 provider="${1:-nous}"
 probe_min="${FACTORY_CODEX_PROBE_MIN:-60}"
 # Several pi installs can exist: the newer one in ~/.local/bin supports `auth check --no-refresh`,
-# while an older Homebrew pi fails it. Prefer ~/.local/bin/pi, then probe every pi on PATH.
+# while an older Homebrew pi fails it. Both this probe and the RPC launcher resolve pi with the same
+# rule (#18): prefer $HOME/.local/bin/pi when executable, else the first executable pi on PATH.
 if [ -n "${PI_BIN:-}" ]; then
-	candidates="$PI_BIN"
+	cand="$PI_BIN"
 else
-	candidates="$HOME/.local/bin/pi"
-	oldifs="$IFS"; IFS=:
-	for d in $PATH; do
-		[ -n "$d" ] && [ -x "$d/pi" ] && candidates="$candidates
-$d/pi"
-	done
-	IFS="$oldifs"
+	cand=""
+	[ -x "$HOME/.local/bin/pi" ] && cand="$HOME/.local/bin/pi"
+	if [ -z "$cand" ]; then
+		oldifs="$IFS"; IFS=:
+		for d in $PATH; do
+			[ -n "$d" ] && [ -x "$d/pi" ] && { cand="$d/pi"; break; }
+		done
+		IFS="$oldifs"
+	fi
 fi
-base_path="$PATH" pi_bin="" out="" why="" seen=""
-while IFS= read -r cand; do
-	[ -n "$cand" ] || continue
-	case ":$seen:" in *":$cand:"*) continue ;; esac
-	seen="$seen:$cand"
-	[ -x "$cand" ] || continue
+base_path="$PATH" pi_bin="" out="" why=""
+if [ -n "$cand" ] && [ -x "$cand" ]; then
 	# The Orca automation runtime can start with a minimal PATH; pi is a node script and node sits beside it.
 	dir="$(dirname "$cand")"
 	PATH="$dir:$base_path"; export PATH
-	out="$("$cand" auth check --provider "$provider" --no-refresh 2>&1 </dev/null)" || { [ -n "$why" ] || why="$out"; continue; }
-	pi_bin="$cand"; break
-done <<EOF
-$candidates
-EOF
+	if out="$("$cand" auth check --provider "$provider" --no-refresh 2>&1 </dev/null)"; then
+		pi_bin="$cand"
+	else
+		why="$out"
+	fi
+fi
 if [ -z "$pi_bin" ]; then
 	echo "pi provider $provider not ready: $(printf '%s' "${why:-pi: command not found}" | tr '\n' ' ' | cut -c1-160)" >&2
 	exit 0

@@ -135,20 +135,29 @@ reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10
 PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" PI_BIN="$T/pibin/pi" PI_SESSIONS_DIR="$T/pisessions" TICK_NOW="$(at "2026-11-30 10:01")" "$bin/tick.sh" >/dev/null 2>&1
 check "pi: minimal PATH + abort event dispatches pi chain" yes "$(has "$(created 1)" "--agent pi --model nous/tencent/hy4.1-flash --runs-in")"
 check "pi: minimal PATH dispatch logs pi chain" "dispatched pi" "$(jq -r 'select(.result=="dispatched" and (.note|startswith("pi "))) | .result + " " + (.note|split(" ")[0])' "$runs" | head -1)"
-# #18: an old pi that rejects --no-refresh must not hide the newer ~/.local/bin/pi, and probing finds a usable pi later on PATH.
-mkdir -p "$T/pihome/.local/bin" "$T/nohome" "$T/oldbin" "$T/goodbin"
+# #18: an old pi that rejects --no-refresh must not hide the newer ~/.local/bin/pi. The probe and the
+# RPC launcher share the same rule: ~/.local/bin/pi when executable, else the first executable pi on PATH.
+mkdir -p "$T/pihome/.local/bin" "$T/oldhome/.local/bin" "$T/oldbin"
 cp "$T/pibin/pi" "$T/pihome/.local/bin/pi"; cp "$T/pibin/node" "$T/pihome/.local/bin/node"
-cp "$T/pibin/pi" "$T/goodbin/pi"; cp "$T/pibin/node" "$T/goodbin/node"
 printf '#!/bin/sh\necho "Error: Unknown option: --no-refresh" >&2\nexit 1\n' >"$T/oldbin/pi"
-chmod +x "$T/pihome/.local/bin/pi" "$T/pihome/.local/bin/node" "$T/goodbin/pi" "$T/goodbin/node" "$T/oldbin/pi"
+cp "$T/oldbin/pi" "$T/oldhome/.local/bin/pi"
+chmod +x "$T/pihome/.local/bin/pi" "$T/pihome/.local/bin/node" "$T/oldbin/pi" "$T/oldhome/.local/bin/pi"
 out="$(env HOME="$T/pihome" PATH="$T/oldbin:/usr/bin:/bin:/usr/sbin:/sbin" PI_SESSIONS_DIR="$T/pisessions" LIMIT_NOW="$(at "2026-11-30 10:01")" bash "$bin/pi-limited-real.sh" nous 2>&1)"; rc=$?
 check "pi-limited: prefers newer HOME pi over old PATH pi" "1 yes" "$rc $(has "$out" usable)"
-out="$(env HOME="$T/nohome" PATH="$T/oldbin:$T/goodbin:/usr/bin:/bin:/usr/sbin:/sbin" PI_SESSIONS_DIR="$T/pisessions" LIMIT_NOW="$(at "2026-11-30 10:01")" bash "$bin/pi-limited-real.sh" nous 2>&1)"; rc=$?
-check "pi-limited: probes past old pi to a usable candidate" "1 yes" "$rc $(has "$out" usable)"
+out="$(env HOME="$T/oldhome" PATH="$T/oldbin:/usr/bin:/bin:/usr/sbin:/sbin" PI_SESSIONS_DIR="$T/pisessions" LIMIT_NOW="$(at "2026-11-30 10:01")" bash "$bin/pi-limited-real.sh" nous 2>&1)"; rc=$?
+check "pi-limited: all candidates incompatible is limited" "0 yes" "$rc $(has "$out" "not ready")"
 reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
-HOME="$T/nohome" PATH="$T/oldbin:$T/goodbin:/usr/bin:/bin:/usr/sbin:/sbin" PI_SESSIONS_DIR="$T/pisessions" TICK_NOW="$(at "2026-11-30 10:01")" "$bin/tick.sh" >/dev/null 2>&1
-check "pi: old PATH pi + usable later pi dispatches pi chain" yes "$(has "$(created 1)" "--agent pi --model nous/tencent/hy4.1-flash --runs-in")"
-check "pi: old PATH pi + usable later pi dispatches build-opus lease" pi "$(jq -r .model "$N/b.lease")"
+HOME="$T/pihome" PATH="$T/oldbin:$PATH" PI_SESSIONS_DIR="$T/pisessions" TICK_NOW="$(at "2026-11-30 10:01")" "$bin/tick.sh" >/dev/null 2>&1
+check "pi: split PATH with HOME pi dispatches pi chain" yes "$(has "$(created 1)" "--agent pi --model nous/tencent/hy4.1-flash --runs-in")"
+check "pi: split PATH with HOME pi leases pi" pi "$(jq -r .model "$N/b.lease")"
+reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
+HOME="$T/oldhome" PATH="$T/oldbin:$PATH" PI_SESSIONS_DIR="$T/pisessions" TICK_NOW="$(at "2026-11-30 10:01")" "$bin/tick.sh" >/dev/null 2>&1
+check "pi: all candidates incompatible falls back to opus" yes "$(has "$(created 1)" "--agent claude --model opus")"
+check "pi: all candidates incompatible never dispatches pi" no "$(has "$(created 1)" "--agent pi")"
+check "pi: all candidates incompatible fallback lease" opus "$(jq -r .model "$N/b.lease")"
+reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
+FAKE_CLAUDE=1 HOME="$T/oldhome" PATH="$T/oldbin:$PATH" PI_SESSIONS_DIR="$T/pisessions" TICK_NOW="$(at "2026-11-30 10:01")" "$bin/tick.sh" >/dev/null 2>&1
+check "pi: all candidates incompatible and Claude out → skip-limited" "0 1" "$(creates) $(runs_n skip-limited)"
 printf '#!/bin/sh\n[ "${FAKE_PI:-}" = 1 ]\n' >"$bin/pi-limited.sh"; chmod +x "$bin/pi-limited.sh"
 reset; table "b|Dinesh|B|sonnet:sonnet|medium|*/10 * * * *|10|pre-yes.sh|builder-sonnet|-"
 FAKE_CLAUDE=1 tick "2026-11-30 10:01"; check "sonnet-only station, account out → no run" "0 1" "$(creates) $(runs_n skip-limited)"
