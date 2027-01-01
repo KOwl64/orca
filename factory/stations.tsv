@@ -11,13 +11,13 @@
 # Pipeline rhythm (lean flow, 2026-12-07): build lanes, check and ship every 5 minutes, day and night; at most FACTORY_WIP_PRS PRs in flight. There is one check per PR and no release station: the factory never deploys or publishes.
 # One lane per station: a lease stops a second run while one is running; with no work the precheck skips the slot and no model runs.
 #key	bot	name	chain	effort	cron	grace	precheck	section	task
-build-opus	Dinesh	Build (Opus)	opus:opus	medium	*/5 * * * *	10	has-work.sh opus	builder-opus	-
-build-opus-2	Dinesh	Build (Opus, lane 2)	opus:opus	medium	*/5 * * * *	10	has-work.sh opus	builder-opus	-
+build-opus	Dinesh	Build (Opus)	opencode:minimax-coding-plan/MiniMax-M3.1-Flash	-	*/5 * * * *	10	has-work.sh opus	builder-opus	-
+build-opus-2	Dinesh	Build (Opus, lane 2)	opencode:minimax-coding-plan/MiniMax-M3.1-Flash	-	*/5 * * * *	10	has-work.sh opus	builder-opus	-
 build-sonnet	Dinesh	Build (Sonnet)	sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
 build-sonnet-2	Dinesh	Build (Sonnet, lane 2)	sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
 build-sonnet-3	Dinesh	Build (Sonnet, lane 3)	sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
 build-trial	Dinesh	Build (trial)	opencode:opencode-go/deepseek-v4.1-flash	-	*/5 * * * *	10	has-work.sh trial	builder-trial	-
-check	Gilfoyle	Check (large)	codex:gpt-6-luna,opus:opus	high	*/5 * * * *	10	solo.sh check-small next-pr.sh check large	checker	-
+check	Gilfoyle	Check (large)	opencode:minimax-coding-plan/MiniMax-M3.1-Flash,opus:opus	-	*/5 * * * *	10	solo.sh check-small next-pr.sh check large	checker	-
 check-small	Gilfoyle	Check (small)	sonnet:sonnet,opus:opus	medium	*/5 * * * *	10	solo.sh check next-pr.sh check small	checker	-
 finish	Laurie	Finish stranded builds	script:-	-	*/15 * * * *	10	-	shipper	finish-stranded.sh
 ship	Laurie	Ship	script:-	-	*/5 * * * *	10	next-pr.sh approved	shipper	ship.sh
