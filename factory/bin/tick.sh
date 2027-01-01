@@ -129,13 +129,14 @@ done <<<"$SLOTS" | sort -n -k1,1 -k2,2 | cut -f3 | tr '\n' ' ')"
 # Model limits: read once per tick, only when a station is due or a lease exists.
 # Every label other than codex, omp, opencode and pi runs on Claude, so the account's 5-hour/weekly limit stops it (claude-limited.sh).
 # omp runs on OMP with an Anthropic API key (pay per token, see docs/INSTALL.md) and pi runs on Nous Portal: no subscription limit, so they are never limited here.
-LIM_fable=1 LIM_codex=1 LIM_claude=1
+LIM_fable=1 LIM_codex=1 LIM_claude=1 LIM_pi=1
 if [ -n "$due" ] || ls "$N"/*.lease >/dev/null 2>&1; then
 	"$B/fable-limited.sh" 2>/dev/null && LIM_fable=0
 	"$B/codex-limited.sh" 2>/dev/null && LIM_codex=0
 	"$B/claude-limited.sh" account 2>/dev/null && LIM_claude=0
+	"$B/pi-limited.sh" 2>/dev/null && LIM_pi=0
 fi
-limited() { case "$1" in fable) return "$LIM_fable" ;; codex) return "$LIM_codex" ;; omp | opencode | pi) return 1 ;; *) return "$LIM_claude" ;; esac; }
+limited() { case "$1" in fable) return "$LIM_fable" ;; codex) return "$LIM_codex" ;; pi) return "$LIM_pi" ;; omp | opencode) return 1 ;; *) return "$LIM_claude" ;; esac; }
 
 # One warning to the owner when the week's Claude runs reach FACTORY_CLAUDE_WEEKLY_WARN (#31). It waits in the outbox until
 # delivered (tell-owner.sh, which then writes nhip/claude-warned), until the count falls below the level. "rearm": only that
