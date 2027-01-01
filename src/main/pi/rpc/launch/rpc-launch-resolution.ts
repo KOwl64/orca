@@ -279,6 +279,7 @@ export function piRpcLaunchPart(
           ? { shrinksImages: true as const }
           : {})
       },
+      cliRuntimeCommand: command,
       ...withPiVisualsEnv(withSessionMcpToolsEnv(withoutPiCallerEnv(env), botTools), visuals)
     }
   }
