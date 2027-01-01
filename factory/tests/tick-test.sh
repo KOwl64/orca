@@ -20,6 +20,7 @@ mkdir -p "$T/repo/.git/factory" && printf 'FACTORY_MAIN_CHECKOUT="%s"\n' "$T/app
 # Fake limits: FAKE_FABLE=1 / FAKE_CODEX=1 / FAKE_CLAUDE=1 (the account's 5-hour/weekly limit) mean out of limit.
 printf '#!/bin/sh\n[ "${FAKE_FABLE:-}" = 1 ] || [ "${FAKE_CLAUDE:-}" = 1 ]\n' >"$bin/fable-limited.sh"
 printf '#!/bin/sh\n[ "${FAKE_CODEX:-}" = 1 ]\n' >"$bin/codex-limited.sh"
+printf '#!/bin/sh\n[ "${FAKE_PI:-}" = 1 ]\n' >"$bin/pi-limited.sh"
 printf '#!/bin/sh\n[ "${FAKE_CLAUDE:-}" = 1 ]\n' >"$bin/claude-limited.sh"
 printf '#!/bin/sh\nexit 0\n' >"$bin/pre-yes.sh"; printf '#!/bin/sh\nexit 1\n' >"$bin/pre-no.sh"
 cat >"$T/orca" <<'EOF'
@@ -95,6 +96,21 @@ reset; table "b|Dinesh|B|opus:opus,omp:anthropic/claude-opus-x|medium|*/10 * * *
 tick "2026-11-30 10:01"; check "omp: account usable → opus first" yes "$(has "$(created 1)" "--agent claude --model opus")"
 reset; FAKE_CLAUDE=1 FAKE_CODEX=1 FAKE_FABLE=1 tick "2026-11-30 10:01"; check "omp: every Claude model out → omp on its API key" yes "$(has "$(created 1)" "--agent omp --model anthropic/claude-opus-x --effort medium")"
 check "omp: lease records the omp label" omp "$(jq -r .model "$N/b.lease")"
+
+# pi runs on Nous Portal: the Claude account's limit does not stop it, and its dispatches do not consume the Claude weekly run count.
+reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
+FAKE_CLAUDE=1 tick "2026-11-30 10:01"; check "pi: every Claude model out → pi on Nous Portal" yes "$(has "$(created 1)" "--agent pi --model nous/tencent/hy4.1-flash --runs-in")"
+check "pi: lease records the pi label" pi "$(jq -r .model "$N/b.lease")"
+check "pi: no --effort flag" no "$(has "$(created 1)" "--effort")"
+reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
+FAKE_PI=1 tick "2026-11-30 10:01"; check "pi unavailable → opus fallback" yes "$(has "$(created 1)" "--agent claude --model opus")"
+check "pi unavailable fallback lease" opus "$(jq -r .model "$N/b.lease")"
+reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
+FAKE_PI=1 FAKE_CLAUDE=1 tick "2026-11-30 10:01"; check "pi and Claude both out → skip-limited" "0 1" "$(creates) $(runs_n skip-limited)"
+reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
+FACTORY_CLAUDE_WEEKLY_LIMIT=1 tick "2026-11-30 10:01"
+cr="$(TICK_NOW="$(at "2026-11-30 10:01")" FACTORY_CLAUDE_WEEKLY_LIMIT=1 "$bin/claude-runs.sh" 2>&1)"; rc=$?
+check "pi: does not consume the Claude weekly run count" "0/1 0" "$cr $rc"
 reset; table "b|Dinesh|B|sonnet:sonnet|medium|*/10 * * * *|10|pre-yes.sh|builder-sonnet|-"
 FAKE_CLAUDE=1 tick "2026-11-30 10:01"; check "sonnet-only station, account out → no run" "0 1" "$(creates) $(runs_n skip-limited)"
 
