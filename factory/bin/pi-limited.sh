@@ -11,6 +11,10 @@ if [ ! -x "$pi_bin" ]; then
 	echo "pi: command not found" >&2
 	exit 0
 fi
+# The Orca automation runtime can start with a minimal PATH; pi is a node script and node sits beside it.
+pi_dir="$(dirname "$pi_bin")"
+case ":$PATH:" in *":$pi_dir:"*) ;; *) PATH="$pi_dir:$PATH" ;; esac
+export PATH
 if ! out="$("$pi_bin" auth check --provider "$provider" --no-refresh 2>&1)"; then
 	echo "pi provider $provider not ready: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-160)" >&2
 	exit 0
@@ -46,7 +50,12 @@ for f in files:
                 if not isinstance(msg, dict) or msg.get("role") != "assistant" or msg.get("provider") != provider:
                     continue
                 err = msg.get("errorMessage")
-                if msg.get("stopReason") != "error" and not err:
+                stop = str(msg.get("stopReason") or "").lower()
+                if stop == "aborted": # a cancelled request is not a provider outage (#15)
+                    continue
+                if stop != "error" and not err:
+                    continue
+                if str(err or "").strip().lower() in ("request was aborted", "aborted"):
                     continue
                 at = ts(ev, msg)
                 if at is None or now - at >= probe:

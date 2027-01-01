@@ -10,6 +10,7 @@ export T; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory"
 cat "$T/repo/factory/tests/fixtures/test-config.sh" >>"$T/repo/factory/config.sh"
 bin="$T/repo/factory/bin"; N="$T/repo/.git/factory/nhip"; runs="$T/repo/.git/factory/runs.jsonl"
+cp "$bin/pi-limited.sh" "$bin/pi-limited-real.sh" # real script kept for the Pi PATH/abort regressions below
 # Fake gh: only `gh auth status` (the tick's access check, #246) is used; GH_FAIL=1 means signed out.
 gh() { [ "$1 $2" = "auth status" ] && [ -z "${GH_FAIL:-}" ] && return 0; echo "fake gh: signed out or not used in this test: $*" >&2; return 1; }
 export -f gh
@@ -111,6 +112,30 @@ reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10
 FACTORY_CLAUDE_WEEKLY_LIMIT=1 tick "2026-11-30 10:01"
 cr="$(TICK_NOW="$(at "2026-11-30 10:01")" FACTORY_CLAUDE_WEEKLY_LIMIT=1 "$bin/claude-runs.sh" 2>&1)"; rc=$?
 check "pi: does not consume the Claude weekly run count" "0/1 0" "$cr $rc"
+# #15/#16: pi-limited.sh prepends pi's directory to a minimal automation PATH so a node-shebang pi resolves its sibling node;
+# an aborted request is usable, a genuine provider error is limited, and the next tick dispatches the pi chain under that PATH.
+mkdir -p "$T/pibin" "$T/pisessions/demo"
+printf '#!/usr/bin/env node\n' >"$T/pibin/pi"
+printf '#!/bin/sh\necho "{\"status\":\"ready\",\"provider\":\"nous\"}"\n' >"$T/pibin/node"
+chmod +x "$T/pibin/pi" "$T/pibin/node"
+pi_event() { # file provider stopReason errorMessage
+	local ms=$(( $(at "2026-11-30 10:00") * 1000 ))
+	printf '{"type":"message","message":{"role":"assistant","provider":"%s","model":"tencent/hy4.1-flash","stopReason":"%s","errorMessage":"%s","timestamp":%s}}\n' "$2" "$3" "$4" "$ms" >"$1"
+}
+run_pi_limited() { env PATH="/usr/bin:/bin:/usr/sbin:/sbin" PI_BIN="$T/pibin/pi" PI_SESSIONS_DIR="$T/pisessions" LIMIT_NOW="$(at "2026-11-30 10:01")" bash "$bin/pi-limited-real.sh" nous 2>&1; }
+pi_event "$T/pisessions/demo/error.jsonl" nous error "429 quota"
+out="$(run_pi_limited)"; rc=$?
+check "pi-limited: genuine error stays limited" "0 yes" "$rc $(has "$out" "error at")"
+rm -f "$T/pisessions/demo/error.jsonl"
+pi_event "$T/pisessions/demo/abort.jsonl" nous aborted "Request was aborted"
+out="$(run_pi_limited)"; rc=$?
+check "pi-limited: abort-only event is usable" "1 yes" "$rc $(has "$out" usable)"
+cp "$bin/pi-limited-real.sh" "$bin/pi-limited.sh"
+reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
+PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" PI_BIN="$T/pibin/pi" PI_SESSIONS_DIR="$T/pisessions" TICK_NOW="$(at "2026-11-30 10:01")" "$bin/tick.sh" >/dev/null 2>&1
+check "pi: minimal PATH + abort event dispatches pi chain" yes "$(has "$(created 1)" "--agent pi --model nous/tencent/hy4.1-flash --runs-in")"
+check "pi: minimal PATH dispatch logs pi chain" "dispatched pi" "$(jq -r 'select(.result=="dispatched" and (.note|startswith("pi "))) | .result + " " + (.note|split(" ")[0])' "$runs" | head -1)"
+printf '#!/bin/sh\n[ "${FAKE_PI:-}" = 1 ]\n' >"$bin/pi-limited.sh"; chmod +x "$bin/pi-limited.sh"
 reset; table "b|Dinesh|B|sonnet:sonnet|medium|*/10 * * * *|10|pre-yes.sh|builder-sonnet|-"
 FAKE_CLAUDE=1 tick "2026-11-30 10:01"; check "sonnet-only station, account out → no run" "0 1" "$(creates) $(runs_n skip-limited)"
 
