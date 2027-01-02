@@ -556,6 +556,14 @@ again "2026-11-30 10:05"; check oc_told_once 1 "$(sent limit-opencode-go)"
 reset; table "$tr_"; FAKE_MARK=trial:minimax again "2026-11-30 10:00"; check oc_other_account_carries_on 1 "$(creates)"
 reset; table "$tr_"; again "2026-11-30 13:05"
 check oc_starts_again_after_reset "1 yes" "$(creates) $(has "$(created 1)" "--model opencode-go/deepseek-v4.1-flash")"
+python3 -I - "$db" "$(at "2026-11-30 14:00")" <<'PY'
+import sys, sqlite3, json
+c = sqlite3.connect(sys.argv[1]); c.execute("insert into session_message values('assistant',?,?)", (int(sys.argv[2]) * 1000, json.dumps({"model": {"providerID": "minimax-coding-plan"},
+    "error": {"type": "provider.quota", "status": 429, "message": "Token Plan usage limit reached: Upgrade your Token Plan or purchase Credits for more usage. (2056)"}}))); c.commit()
+PY
+why="$(LIMIT_NOW="$(at "2026-11-30 14:05")" "$bin/opencode-limited.sh" minimax-coding-plan)"
+check oc_quota_429_is_limited "0 yes" "$? $(has "$why" "Token Plan usage limit reached")"
+reset; table "$tr_"; FAKE_MARK=trial:minimax again "2026-11-30 14:05"; check oc_quota_429_starts_nothing 0 "$(creates)"
 
 export OPENCODE_DB="$T/none.db"
 # Two trial models (#33): the trial station starts on the model of the next issue's mark, never a second one at once.
