@@ -22,6 +22,10 @@ export async function populateReleaseCheckoutSource(
       await populateFromSharedReleaseSource(repoRoot, staging, commit, sharedCacheRoot)
       return
     } catch (error) {
+      // Why: a second unpack would overrun the test's own limit and hide which step hung.
+      if (String(error).includes('-xf timed out')) {
+        throw error
+      }
       console.warn(
         `[cross-version] Shared release source unavailable; extracting locally: ${String(error)}`
       )

@@ -1,6 +1,7 @@
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { parse } from 'yaml'
+import { forEachWithConcurrency } from '#shared/concurrency/map-with-concurrency'
 import { createWorkspaceSourceResolver } from '../../../../config/scripts/workspace/source-exports/workspace-source-exports.mjs'
 import {
   collectPackageImports,
@@ -45,6 +46,8 @@ export const OPTIONAL_ARCHIVE_PATHS = [
 ]
 
 const WORKSPACE_POLICY = 'pnpm-workspace.yaml'
+const PREPARE_CONCURRENCY = 16
+const UNPACK_TIMEOUT_MS = 120_000
 
 const ALIAS_SPECIFIER =
   /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])(#shared|@renderer|@)\/([^'"]+)\2/g
@@ -119,27 +122,14 @@ async function prepareExtractedTree(
   hasMobileSource: boolean
 ): Promise<void> {
   const resolver = workspacePaths.length > 0 ? createWorkspaceSourceResolver(root) : null
+  const files = new Set<string>()
   const walk = async (directory: string): Promise<void> => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const full = join(directory, entry.name)
       if (entry.isDirectory()) {
         await walk(full)
-        continue
-      }
-      if (!entry.isFile()) {
-        continue
-      }
-      // Why: stale specs must not enter repo-wide tool walks through the cache.
-      if (isTestSource(entry.name)) {
-        await rm(full)
-        continue
-      }
-      if (isRewritableSource(entry.name)) {
-        let source = await rewriteSourceAliases(root, full, await readFile(full, 'utf8'))
-        if (resolver) {
-          source = await rewriteWorkspaceImports(root, full, source, resolver)
-        }
-        collectPackageImports(source, packageImports)
+      } else if (entry.isFile()) {
+        files.add(full)
       }
     }
   }
@@ -153,6 +143,19 @@ async function prepareExtractedTree(
       await walk(join(root, path))
     }
   }
+  // Why concurrent: one file at a time takes minutes on a slow disk.
+  await forEachWithConcurrency([...files], PREPARE_CONCURRENCY, async (file) => {
+    // Why: stale specs must not enter repo-wide tool walks through the cache.
+    if (isTestSource(file)) {
+      await rm(file)
+    } else if (isRewritableSource(file)) {
+      let source = await rewriteSourceAliases(root, file, await readFile(file, 'utf8'))
+      if (resolver) {
+        source = await rewriteWorkspaceImports(root, file, source, resolver)
+      }
+      collectPackageImports(source, packageImports)
+    }
+  })
 }
 
 function checkoutTarProgram(): string {
@@ -161,6 +164,22 @@ function checkoutTarProgram(): string {
   }
   const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows'
   return join(systemRoot, 'System32', 'tar.exe')
+}
+
+// Why its own limit: sharing git's deadline leaves too little time on a slow disk.
+export async function unpackReleaseArchive(
+  repoRoot: string,
+  archive: string,
+  destination: string,
+  timeoutMs = UNPACK_TIMEOUT_MS
+): Promise<void> {
+  await runCheckoutProcess(
+    repoRoot,
+    checkoutTarProgram(),
+    ['-xf', archive, '-C', destination],
+    Date.now() + timeoutMs,
+    { timeoutMs }
+  )
 }
 
 function workspacePatternRoot(pattern: string): string {
@@ -244,12 +263,7 @@ export async function extractReleaseCheckoutTree(
       ['archive', '--format=tar', `--output=${archive}`, commit, '--', ...paths],
       deadline
     )
-    await runCheckoutProcess(
-      repoRoot,
-      checkoutTarProgram(),
-      ['-xf', archive, '-C', staging],
-      deadline
-    )
+    await unpackReleaseArchive(repoRoot, archive, staging)
   } finally {
     await rm(archive, { force: true })
   }
