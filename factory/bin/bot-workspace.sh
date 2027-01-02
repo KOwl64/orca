@@ -2,8 +2,26 @@
 # Bots run from their home (~/.orca/bots/<name>), not inside the repo. This script makes a clean worktree
 # from origin/<base branch> for one run and prints its path. Usage: cd "$(<repo>/factory/bin/bot-workspace.sh <station> [<lease>])"
 # <lease>: the "<key>:<number>" value from the prompt's "Lease: …" line when Nhịp dispatches the run (#118); the script marks the lease started.
+# A repeat call for a live lease returns the worktree it already made (#34); the lock makes check-and-create atomic.
 . "$(dirname "$0")/lib.sh"
+[ -n "${WORKSPACE_LOCKED:-}" ] || WORKSPACE_LOCKED=1 exec lockf -k -t "${FACTORY_WORKSPACE_LOCK_WAIT:-60}" "$STATE_DIR/workspace.lock" "$0" "$@"
 station="${1:?station}"
+lease="${2:-}"
+lease_file=""
+if [ -n "$lease" ]; then
+	key="${lease%%:*}"; at="${lease#*:}"
+	case "$key" in '' | *[!a-z0-9-]*) die "invalid lease key: $lease" ;; esac
+	case "$at" in '' | *[!0-9]*) die "lease must look like <key>:<at>: $lease" ;; esac
+	lease_file="$STATE_DIR/nhip/$key.lease"
+	if [ -f "$lease_file" ] && [ "$(jq -r '.at' "$lease_file" 2>/dev/null || true)" = "$at" ]; then
+		prev="$(jq -r '.worktree // empty' "$lease_file" 2>/dev/null || true)"
+		if [ -n "$prev" ] && [ -d "$prev" ] &&
+			[ "$(cat "$(git -C "$prev" rev-parse --absolute-git-dir 2>/dev/null)/factory-lease" 2>/dev/null || true)" = "$lease" ]; then
+			echo "$prev"
+			exit 0
+		fi
+	fi
+fi
 # The Medic's start time (#246 part 2), before anything that can stop the run (exit 3 below too): the Medic copies it to
 # medic-last when done, so an incident logged while it ran is newer than the stamp and wakes the next Medic run.
 [ "$station" != medic ] || now >"$STATE_DIR/medic-start"
@@ -20,7 +38,6 @@ bash "$(dirname "$0")/bot-cleanup.sh" >&2 || {
 # origin has no time limit, so with an origin that hangs the run would never reach the check. The failure path makes only the two time-limited calls.
 # Never reads, prints or stores a token; only the error line is kept (token-like strings masked). `trap - ERR`: a failure here is a result, not a script error.
 t="${AUTH_TIMEOUT_CMD-$(command -v timeout || command -v gtimeout || true)}"   # AUTH_TIMEOUT_CMD= (empty) turns the time limit off; the test uses it
-lease="${2:-}"
 auth_fail() { # result side what-the-owner-must-do error exit-code
 	local line; line="$(access_line "$4" "${5:-}")"
 	log_run "$station" auth "$1" 0 "$2 failed: ${line:-no message}"
@@ -56,6 +73,10 @@ git -C "$FACTORY_MAIN_CHECKOUT" worktree add -q --detach "$dir" "origin/$FACTORY
 # The run's lease, in the worktree's own git folder (gone with the worktree): once that lease is done or expired, disk-sweep.sh
 # removes the worktree at the next tick when it is clean, pushed and idle, even if the run skipped RUN.md step 5 (#426).
 [ -z "$lease" ] || echo "$lease" >"$(git -C "$dir" rev-parse --absolute-git-dir)/factory-lease"
+# Record the path on the live lease so a repeat call for this lease returns the same worktree (#34).
+if [ -n "$lease_file" ] && [ -f "$lease_file" ]; then
+	jq -c --arg w "$dir" '.worktree = $w' "$lease_file" >"$lease_file.tmp$$" && mv "$lease_file.tmp$$" "$lease_file"
+fi
 # Optional shared build pool (config.sh FACTORY_SHARED_TARGET, e.g. "target" for Rust): the worktree's <name> is a symlink to a
 # free slot of the factory's one pool (build-slot.sh), so a run reuses an earlier build and a removed worktree leaves nothing big
 # behind. One pick at a time for the whole factory: lockf drops the lock when the process dies; -k keeps the file so waiters
