@@ -511,6 +511,48 @@ check unreadable_alarms 0 "$rc"
 check unreadable_no_claude 1 "$(creates)"
 check unreadable_in_error_log yes "$(has "$(cat "$N/error.log")" "no Claude run starts")"
 unset FACTORY_CLAUDE_WEEKLY_LIMIT
+# #28: the seven Nous-first stations (small builds, small check, Medic, triage, stuck report) against the real chains.
+nous_stations="build-sonnet build-sonnet-2 build-sonnet-3 check-small medic triage stuck"
+nous_names="Build (Sonnet)|Build (Sonnet, lane 2)|Build (Sonnet, lane 3)|Check (small)|Medic|Triage|Stuck report"
+nous_table() { # real chains; precheck and cron aligned so all seven share one slot
+	{ head -1 "$src/stations.tsv"
+	  awk -F'\t' -v OFS='\t' -v keys="$nous_stations" \
+	    'BEGIN{n=split(keys,k," ");for(i=1;i<=n;i++)w[k[i]]=1} !/^#/&&NF&&($1 in w){$6="*/5 * * * *";$8="pre-yes.sh";print}' "$src/stations.tsv"
+	} >"$FACTORY_STATIONS"
+}
+nous_slots() { for k in $nous_stations; do setslot "$k" "2026-11-30 09:55"; done; }
+nous_created() { grep '^automations create' "$T/orca.log" | grep -F "$1 · " | head -1; }
+expected_chains="pi:nous/tencent/hy4.1-flash,sonnet:sonnet|pi:nous/tencent/hy4.1-flash,sonnet:sonnet|pi:nous/tencent/hy4.1-flash,sonnet:sonnet|pi:nous/tencent/hy4.1-flash,sonnet:sonnet,opus:opus|pi:nous/tencent/hy4.1-flash,codex:gpt-6-luna,sonnet:sonnet|pi:nous/tencent/hy4.1-flash,sonnet:sonnet|pi:nous/tencent/hy4.1-flash,sonnet:sonnet"
+check "#28 real table: seven Nous-first chains" "$expected_chains" "$(awk -F'\t' -v keys="$nous_stations" 'BEGIN{n=split(keys,k," ");for(i=1;i<=n;i++)w[k[i]]=1} !/^#/&&NF&&($1 in w){printf "%s%s", sep, $4; sep="|"}' "$src/stations.tsv")"
+# Case 1: Nous usable → all seven start on Nous Portal and the Claude count does not rise.
+nous_table; reset; nous_slots
+FACTORY_CLAUDE_WEEKLY_LIMIT=12 tick "2026-11-30 10:01"
+check "#28 Nous usable: seven pi dispatches" 7 "$(creates)"
+IFS='|' read -r -a names <<<"$nous_names"
+for name in "${names[@]}"; do
+  check "#28 Nous usable: $name on Nous Portal" yes "$(has "$(nous_created "$name")" "--agent pi --model nous/tencent/hy4.1-flash")"
+done
+cr="$(TICK_NOW="$(at "2026-11-30 10:01")" FACTORY_CLAUDE_WEEKLY_LIMIT=12 "$bin/claude-runs.sh" 2>&1)"
+check "#28 Nous usable: Claude count does not rise" "0/12 0" "$cr $?"
+# Case 3: Claude count at 12 → small build and small check still start on Nous Portal.
+reset; for i in $(seq 1 12); do ran "2026-11-29 10:$(printf '%02d' "$i")" opus; done; nous_slots
+FACTORY_CLAUDE_WEEKLY_LIMIT=12 tick "2026-11-30 10:01"
+check "#28 Claude at 12: seven pi dispatches" 7 "$(creates)"
+check "#28 Claude at 12: small build on Nous" yes "$(has "$(nous_created "Build (Sonnet)")" "--agent pi --model nous/tencent/hy4.1-flash")"
+check "#28 Claude at 12: small check on Nous" yes "$(has "$(nous_created "Check (small)")" "--agent pi --model nous/tencent/hy4.1-flash")"
+cr="$(TICK_NOW="$(at "2026-11-30 10:01")" FACTORY_CLAUDE_WEEKLY_LIMIT=12 "$bin/claude-runs.sh" 2>&1)"
+check "#28 Claude at 12: count stays at 12/12" "12/12 1" "$cr $?"
+# Case 2: Nous unusable → each station falls back to its present chain, inside the limit of 12.
+reset; for i in 1 2 3 4 5; do ran "2026-11-29 10:0$i" opus; done; nous_slots
+FAKE_PI=1 FACTORY_CLAUDE_WEEKLY_LIMIT=12 tick "2026-11-30 10:01"
+check "#28 Nous unusable: seven fallback dispatches" 7 "$(creates)"
+for name in "Build (Sonnet)" "Build (Sonnet, lane 2)" "Build (Sonnet, lane 3)" "Check (small)" "Triage" "Stuck report"; do
+  check "#28 Nous unusable: $name falls back to sonnet" yes "$(has "$(nous_created "$name")" "--agent claude --model sonnet")"
+done
+check "#28 Nous unusable: Medic falls back to codex" yes "$(has "$(nous_created "Medic")" "--agent codex --model gpt-6-luna")"
+cr="$(TICK_NOW="$(at "2026-11-30 10:01")" FACTORY_CLAUDE_WEEKLY_LIMIT=12 "$bin/claude-runs.sh" 2>&1)"
+check "#28 Nous unusable: count inside the limit of 12" "11/12 0" "$cr $?"
+
 # Messages to the owner (#31, #34): no model; delivered only when the workflow's comment is on the digest issue.
 export FACTORY_CLAUDE_WEEKLY_LIMIT=5 FACTORY_CLAUDE_WEEKLY_WARN=3 FACTORY_DIGEST_ISSUE=11
 gh() { case "$1 $2" in
