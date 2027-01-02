@@ -130,10 +130,46 @@ rm -f "$T/pisessions/demo/error.jsonl"
 pi_event "$T/pisessions/demo/abort.jsonl" nous aborted "Request was aborted"
 out="$(run_pi_limited)"; rc=$?
 check "pi-limited: abort-only event is usable" "1 yes" "$rc $(has "$out" usable)"
+# #20: transient connection errors from ordinary chats; limit/unknown errors keep the full rest.
+rm -f "$T/pisessions/demo/"*.jsonl
+pi_conn() { local ms=$(( $(at "2026-11-30 10:00") * 1000 + ${3:-0} * 1000 ))
+	printf '{"type":"message","message":{"role":"assistant","provider":"nous","model":"tencent/hy4.1-flash","stopReason":"error","errorMessage":"%s","timestamp":%s}}\n' "$2" "$ms" >>"$1"; }
+pi_ok() { local ms=$(( $(at "2026-11-30 10:00") * 1000 + ${2:-0} * 1000 ))
+	printf '{"type":"message","message":{"role":"assistant","provider":"nous","model":"tencent/hy4.1-flash","stopReason":"stop","timestamp":%s}}\n' "$ms" >>"$1"; }
+# 1. one connection error: route stays usable
+pi_conn "$T/pisessions/demo/conn.jsonl" "terminated: other side closed (UND_ERR_SOCKET)"
+out="$(run_pi_limited)"; rc=$?
+check "pi-limited #20: one connection error stays usable" "1 yes" "$rc $(has "$out" usable)"
+# 2. repeated connection errors, no successful answer since: <= 10 minute rest with reason
+pi_conn "$T/pisessions/demo/conn.jsonl" "Request timed out.: AggregateError (ETIMEDOUT)" 1
+pi_conn "$T/pisessions/demo/conn.jsonl" "Connection error.: write EPIPE" 2
+out="$(run_pi_limited)"; rc=$?
+check "pi-limited #20: repeated connection errors rest <= 10 min" "0 yes yes" "$rc $(has "$out" "repeated connection errors") $(has "$out" "retry in 10 minutes")"
+# 3. a successful Nous answer after the errors clears the streak
+pi_ok "$T/pisessions/demo/conn.jsonl" 3
+out="$(run_pi_limited)"; rc=$?
+check "pi-limited #20: success after connection errors is usable" "1 yes" "$rc $(has "$out" usable)"
+# 4. limit/credit/sign-in errors keep the full probe rest
+rm -f "$T/pisessions/demo/"*.jsonl
+pi_conn "$T/pisessions/demo/limit.jsonl" "429 quota" 0
+pi_conn "$T/pisessions/demo/limit.jsonl" "402 insufficient credits" 1
+pi_conn "$T/pisessions/demo/limit.jsonl" "401 sign in required" 2
+pi_conn "$T/pisessions/demo/limit.jsonl" "403 key limit exceeded" 3
+out="$(run_pi_limited)"; rc=$?
+check "pi-limited #20: limit/credit/sign-in errors keep 60 min rest" "0 yes" "$rc $(has "$out" "retry in 60 minutes")"
+# 5. an error that fits neither kind is treated as a limit (safe side)
+rm -f "$T/pisessions/demo/"*.jsonl
+pi_conn "$T/pisessions/demo/unknown.jsonl" "500 Something unexpected happened"
+out="$(run_pi_limited)"; rc=$?
+check "pi-limited #20: unknown error treated as limit" "0 yes" "$rc $(has "$out" "retry in 60 minutes")"
+# Leave one connection error for the tick check below: the Nous lane still starts.
+rm -f "$T/pisessions/demo/"*.jsonl
+pi_conn "$T/pisessions/demo/conn.jsonl" "Request timed out.: AggregateError (ETIMEDOUT)"
 cp "$bin/pi-limited-real.sh" "$bin/pi-limited.sh"
 reset; table "b|Dinesh|B|pi:nous/tencent/hy4.1-flash,opus:opus|-|*/10 * * * *|10|pre-yes.sh|builder-opus|-"
 PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" PI_BIN="$T/pibin/pi" PI_SESSIONS_DIR="$T/pisessions" TICK_NOW="$(at "2026-11-30 10:01")" "$bin/tick.sh" >/dev/null 2>&1
 check "pi: minimal PATH + abort event dispatches pi chain" yes "$(has "$(created 1)" "--agent pi --model nous/tencent/hy4.1-flash --runs-in")"
+check "pi #20: single connection error still dispatches pi chain" yes "$(has "$(created 1)" "--agent pi --model nous/tencent/hy4.1-flash --runs-in")"
 check "pi: minimal PATH dispatch logs pi chain" "dispatched pi" "$(jq -r 'select(.result=="dispatched" and (.note|startswith("pi "))) | .result + " " + (.note|split(" ")[0])' "$runs" | head -1)"
 # #18: an old pi that rejects --no-refresh must not hide the newer ~/.local/bin/pi. The probe and the
 # RPC launcher share the same rule: ~/.local/bin/pi when executable, else the first executable pi on PATH.
