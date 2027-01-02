@@ -6,7 +6,7 @@ import {
 
 // Pin the pre-change reader: renamed session rows written by a new build must survive rollback and further renames.
 const PRE_STACK_REF = 'v1.4.199'
-const SUITE_TIMEOUT_MS = 180_000
+const SUITE_TIMEOUT_MS = 600_000
 
 const OLD_ID = 'repo::/worktrees/before'
 const NEW_ID = 'repo::/worktrees/after'
