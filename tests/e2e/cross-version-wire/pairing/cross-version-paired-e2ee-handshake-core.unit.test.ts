@@ -11,7 +11,7 @@ import {
 } from '../release-checkouts/release-checkout'
 
 // Shared handshake-core refactoring must preserve authentication in both directions against real released peers.
-const SUITE_TIMEOUT_MS = 180_000
+const SUITE_TIMEOUT_MS = 600_000
 
 type ChannelLike = {
   handleRawMessage(raw: string | Uint8Array): void

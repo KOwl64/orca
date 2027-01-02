@@ -47,6 +47,7 @@ export const OPTIONAL_ARCHIVE_PATHS = [
 
 const WORKSPACE_POLICY = 'pnpm-workspace.yaml'
 const PREPARE_CONCURRENCY = 16
+const ARCHIVE_TIMEOUT_MS = 300_000
 const UNPACK_TIMEOUT_MS = 120_000
 
 const ALIAS_SPECIFIER =
@@ -261,7 +262,8 @@ export async function extractReleaseCheckoutTree(
       repoRoot,
       'git',
       ['archive', '--format=tar', `--output=${archive}`, commit, '--', ...paths],
-      deadline
+      Math.max(deadline, Date.now() + ARCHIVE_TIMEOUT_MS),
+      { timeoutMs: ARCHIVE_TIMEOUT_MS }
     )
     await unpackReleaseArchive(repoRoot, archive, staging)
   } finally {

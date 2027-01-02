@@ -16,7 +16,7 @@ import {
 
 // Pin the last window-owned desktop release: reverting to it must still load what today's layout saver writes.
 const RELEASE_REF = 'v1.4.304'
-const SUITE_TIMEOUT_MS = 180_000
+const SUITE_TIMEOUT_MS = 600_000
 
 type ReleaseSalvageResult =
   | { ok: true; value: WorkspaceSessionState; droppedPaths: string[]; droppedCount: number }
