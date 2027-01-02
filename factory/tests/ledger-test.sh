@@ -3,7 +3,7 @@
 # A temp origin whose main has a probe verdict.sh; branches with their own verdict.sh must never be the one that runs.
 # Run when ledger.sh or lib.sh changes: bash factory/tests/ledger-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$tmp"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 gh() { echo "fake gh: $*" >&2; return 1; }; export -f gh

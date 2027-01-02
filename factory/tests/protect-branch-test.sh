@@ -3,7 +3,7 @@
 # and that a plan or rights refusal only warns, so setup-github.sh goes on.
 # Run when protect-branch.sh changes: bash factory/tests/protect-branch-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory"
 cat "$tmp/repo/factory/tests/fixtures/test-config.sh" >>"$tmp/repo/factory/config.sh"

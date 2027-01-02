@@ -2,7 +2,7 @@
 # Tests dead-claims.sh (#223) with a fake gh and a stub stage.sh, on a copy of factory/ in a temp repo (never touches the real $STATE).
 # Run when dead-claims.sh changes: bash factory/tests/dead-claims-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory"
 bin="$tmp/repo/factory/bin"

@@ -2,7 +2,7 @@
 # Tests handoff.sh (#5): the pause read from a fake Claude Code transcript, and the note written and read once. No network.
 #   bash factory/tests/handoff-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory" && git -C "$T/repo" add factory && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q -m init
 git -C "$T/repo" worktree add -q "$T/repo-wt/bot-checker-1234" && git -C "$T/repo" worktree add -q "$T/repo-wt/bot-builder-opus-1234"

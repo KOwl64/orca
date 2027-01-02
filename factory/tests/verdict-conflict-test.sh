@@ -3,7 +3,7 @@
 # Run when either changes: bash factory/tests/verdict-conflict-test.sh
 set -uo pipefail
 export FACTORY_LEDGER_DIRECT=1 # test this copy of factory/bin, not origin/main (ledger.sh, #195)
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory"
 cat "$tmp/repo/factory/tests/fixtures/test-config.sh" >>"$tmp/repo/factory/config.sh"

@@ -14,7 +14,7 @@ told_test() {
 	[ "$got" = "1 1 1 0 1 1" ] && echo "ok   watch tells without a model, until delivered" || { echo "FAIL watch tells: got '$got'"; exit 1; }
 }
 told_test
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 export NHIP_NAME="app · Nhịp" WATCH_DIR="$tmp/w" FIX="$tmp/list.json"
 cat >"$tmp/orca" <<'F'

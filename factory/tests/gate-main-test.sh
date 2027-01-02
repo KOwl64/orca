@@ -4,7 +4,7 @@
 # is still judged by main's copies. Temp origin, fake gh that records the status the gate posts.
 # Run when gate.sh, ledger.sh or lib.sh change: bash factory/tests/gate-main-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$tmp"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t STATUS_LOG="$tmp/status.log"
 gh() { case "$*" in *statuses*) echo "$*" >>"$STATUS_LOG" ;; esac; return 0; }; export -f gh

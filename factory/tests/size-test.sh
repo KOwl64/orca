@@ -4,7 +4,7 @@
 # Run when ready_issues, size_of, has-work.sh or claim.sh change: bash factory/tests/size-test.sh
 set -uo pipefail
 export FACTORY_LEDGER_DIRECT=1
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 export T; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory"
 git init -q --bare "$T/origin.git" && git -C "$T/repo" remote add origin "$T/origin.git"

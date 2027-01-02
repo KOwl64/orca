@@ -8,7 +8,7 @@ set -uo pipefail
 unset CARGO_TARGET_DIR
 export FACTORY_LEDGER_DIRECT=1
 gh() { return 0; }; export -f gh   # lib.sh puts Homebrew first on PATH, so a fake gh must be a function
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$tmp"' EXIT
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails+1)); fi; }

@@ -2,7 +2,7 @@
 # Tests ready_issues: the claim order (goal order, then milestone due date, then number; epics and parked ideas never) and one milestone at a time, with a fake gh.
 # Run when ready_issues changes: bash factory/tests/ready-order-test.sh
 set -Eeuo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q && cp -R "$src" "$tmp/factory"
 cd "$tmp"

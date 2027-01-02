@@ -3,7 +3,7 @@
 # Run when disk-sweep.sh changes: bash factory/tests/disk-sweep-test.sh
 set -uo pipefail
 export FACTORY_LEDGER_DIRECT=1
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 export T; T="$(cd "$(mktemp -d)" && pwd -P)"; trap 'kill ${busy_pid:-} ${busy2_pid:-} ${lock_pid:-} 2>/dev/null; wait 2>/dev/null; rm -rf "$T"' EXIT
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails + 1)); fi; }
