@@ -18,7 +18,8 @@ if not row: sys.exit(1)
 err = json.loads(row[1]).get("error")
 if not err: sys.exit(1)
 kind, status, text = str(err.get("type", "")), err.get("status") or 0, json.dumps(err)
-if not (re.search(r"go-limit|free-limit|auth|transport|network|unreachable", kind) or status in (401, 402, 403) or status >= 500):
+if not (re.search(r"go-limit|free-limit|quota|auth|transport|network|unreachable", kind) or status in (401, 402, 403) or status >= 500
+        or (status == 429 and re.search(r"quota|limit", str(err.get("message", "")), re.I))):
     sys.exit(1)
 m = re.search(r"resets in (?:(\d+)d ?)?(?:(\d+)h ?)?(?:(\d+)m)?", text)
 wait = sum(int(v or 0) * s for v, s in zip(m.groups(), (86400, 3600, 60))) if m else 0
