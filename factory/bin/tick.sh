@@ -245,11 +245,11 @@ station() { # one station: precheck → machine slot → create → lease → .s
 		if [ "$prc" -eq 0 ]; then :
 		elif [ "$prc" -eq 1 ]; then put "$N/$k.slot" "$s"; rm -f "$N/$k.wait"; return 0
 		else
-			perr="$(grep -m1 . <<<"$pout" || true)"
+			perr="$(access_line "$pout" "$prc" "$pl")"
 			pres="skip-precheck-timeout"; [ "$prc" -eq 124 ] || pres="skip-precheck-failed"
 			put "$N/$k.slot" "$s"; rm -f "$N/$k.wait"
-			log_run nhip "$k" "$pres" 0 "exit $prc: ${perr:-no message}"
-			err "station $k: precheck $1 exited $prc: ${perr:-no message}"
+			log_run nhip "$k" "$pres" 0 "exit $prc: $perr"
+			err "station $k: precheck $1 exited $prc: $perr"
 			return 0
 		fi
 	fi

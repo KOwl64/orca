@@ -8,10 +8,17 @@
 # Tests: factory/tests/has-work-test.sh
 . "$(dirname "$0")/lib.sh"
 lane="${1:?lane opus|sonnet}"
-GH_BIN="${GH_BIN:-$(command -v gh)}"
 TO="${PICK_TIMEOUT_CMD-$(command -v timeout || command -v gtimeout || true)}"
 CALL_TO="${PICK_CALL_TIMEOUT:-10}"
 D="$(mktemp -d)"; ERR_FILE="$D/err"; FAIL_FILE="$D/failed"; trap 'rm -rf "$D"' EXIT
+# A gh shell function (as in the factory's tests) cannot be reached by timeout through `command -v gh`;
+# keep it as gh_fn and call it from a child bash instead of the real gh on PATH.
+if [ -z "${GH_BIN:-}" ] && [ "$(type -t gh 2>/dev/null)" = function ]; then
+	eval "$(declare -f gh | sed '1s/^gh/gh_fn/')"
+	export -f gh_fn; unset -f gh
+	printf '#!/usr/bin/env bash\ngh_fn "$@"\n' >"$D/gh"; chmod +x "$D/gh"; GH_BIN="$D/gh"
+fi
+GH_BIN="${GH_BIN:-$(command -v gh)}"
 # Every gh call (including lib-line.sh's helpers) and the fetch get the same bound and stderr capture.
 gh() { local rc=0
 	if [ -n "$TO" ]; then "$TO" "$CALL_TO" "$GH_BIN" "$@" 2>>"$ERR_FILE" || rc=$?
