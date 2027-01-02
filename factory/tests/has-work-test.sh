@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tests has-work.sh (#5): every lookup is bounded and a failure is recorded with its exit code and error as
-# blocked:lookup (exit 2), never swallowed into "no work" (exit 1). No network, no real gh.
+# Tests has-work.sh (#5, #24): every lookup is bounded and a failure is recorded with its exit code and error as
+# blocked:lookup (exit 2), never swallowed into "no work" (exit 1); no per-lane fetch; one gh answer per tick;
+# the failure reason reaches stderr for the tick's skip line. No network, no real gh.
 # Run when has-work.sh or lib-line.sh's picker helpers change: bash factory/tests/has-work-test.sh
 set -uo pipefail
 export FACTORY_LEDGER_DIRECT=1
@@ -34,6 +35,7 @@ esac
 EOF
 chmod +x "$T/gh"
 fails=0
+has() { case "$1" in *"$2"*) echo yes ;; *) echo no ;; esac; }
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails + 1)); fi; }
 reset() { rm -f "$runs" "$T/repo/.git/factory/logs/errors.log" "$T/gh.calls"; : >"$runs"; }
 run() { GH_BIN="$T/gh" "$bin/has-work.sh" opus >"$T/out" 2>"$T/err"; echo $?; }
@@ -45,6 +47,7 @@ check "gh fails: one blocked:lookup line" 1 "$(blocked)"
 check "gh fails: note carries exit code and error" "exit 1: HTTP 502: Bad Gateway" "$(jq -r 'select(.result=="blocked:lookup")|.note' "$runs")"
 check "gh fails: run log marks it blocked" "schedule blocked" "$(jq -r 'select(.result=="blocked:lookup")|.role+" "+.outcome' "$runs")"
 check "gh fails: errors.log carries the cause" 1 "$(grep -c 'work picker lookup failed (builder-opus): exit 1: HTTP 502' "$T/repo/.git/factory/logs/errors.log")"
+check "gh fails: stderr carries the reason for the tick's skip line" yes "$(has "$(cat "$T/err")" "HTTP 502: Bad Gateway")"
 reset; export GH_MODE=rate; run >/dev/null; unset GH_MODE
 check "rate limit: recorded with cause" "exit 1: HTTP 403: rate limit exceeded" "$(jq -r 'select(.result=="blocked:lookup")|.note' "$runs")"
 reset; s=$SECONDS; export GH_MODE=hang PICK_CALL_TIMEOUT=1; rc="$(run)"; d=$((SECONDS - s)); unset GH_MODE PICK_CALL_TIMEOUT
@@ -52,8 +55,19 @@ check "slow gh: bounded by the call timeout" "2 fast" "$rc $([ "$d" -le 6 ] && e
 check "slow gh: timeout recorded with exit code" "exit 124: no answer within 1 seconds" "$(jq -r 'select(.result=="blocked:lookup")|.note' "$runs")"
 reset; export GH_MODE=depfail; run >/dev/null; unset GH_MODE
 check "dependency lookup failure: exits 2 with cause" "exit 1: HTTP 503: Service Unavailable" "$(jq -r 'select(.result=="blocked:lookup")|.note' "$runs")"
-reset; git -C "$T/repo" remote set-url origin "$T/missing.git"
-check "fetch failure: exits 2, not 1" 2 "$(run)"
-check "fetch failure: recorded as blocked:lookup" 1 "$(blocked)"
+# #24: no per-lane git fetch (a 34k-ref fetch took 3–14 s and was the 10 s timeout); the picker reads GitHub through gh only.
+mkdir -p "$T/fakebin"; printf '#!/bin/sh\necho "$*" >>"$T/git.calls"\n' >"$T/fakebin/git"; chmod +x "$T/fakebin/git"
+reset; rm -f "$T/git.calls"; rc="$(PATH="$T/fakebin:$PATH" GH_BIN="$T/gh" "$bin/has-work.sh" opus >/dev/null 2>&1; echo $?)"
+check "no per-lane fetch: exits 1 and runs no git fetch" "1 no" "$rc $([ -s "$T/git.calls" ] && grep -q ' fetch ' "$T/git.calls" && echo yes || echo no)"
+# #24: one gh answer (including a failure) is fetched once per tick and shared by every lane's precheck.
+reset; rm -rf "$T/pickcache"; : >"$T/gh.calls"
+GH_BIN="$T/gh" PICK_CACHE_DIR="$T/pickcache" "$bin/has-work.sh" opus >/dev/null 2>&1; rc1=$?; n1="$(wc -l <"$T/gh.calls" | tr -d ' ')"
+GH_BIN="$T/gh" PICK_CACHE_DIR="$T/pickcache" "$bin/has-work.sh" opus >/dev/null 2>&1; rc2=$?; n2="$(wc -l <"$T/gh.calls" | tr -d ' ')"
+check "tick cache: second lane reuses the first lane's answers" "1 1 yes" "$rc1 $rc2 $([ "$n1" -gt 0 ] && [ "$n1" = "$n2" ] && echo yes || echo "no $n1 $n2")"
+reset; rm -rf "$T/pickcache2"; s=$SECONDS
+GH_MODE=hang PICK_CALL_TIMEOUT=1 GH_BIN="$T/gh" PICK_CACHE_DIR="$T/pickcache2" "$bin/has-work.sh" opus >"$T/out" 2>"$T/err"; rc1=$?; d1=$((SECONDS - s))
+s=$SECONDS
+GH_MODE=hang PICK_CALL_TIMEOUT=1 GH_BIN="$T/gh" PICK_CACHE_DIR="$T/pickcache2" "$bin/has-work.sh" opus >"$T/out2" 2>"$T/err2"; rc2=$?; d2=$((SECONDS - s))
+check "tick cache: a failed lookup is cached and still exits 2 with the reason" "2 2 yes yes" "$rc1 $rc2 $(has "$(cat "$T/err2")" "no answer within 1 seconds") $([ "$d2" -le 2 ] && echo yes || echo "slow ${d2}s")"
 
 [ "$fails" -eq 0 ] && echo "has-work-test: all ok" || { echo "$fails failed"; exit 1; }

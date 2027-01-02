@@ -537,6 +537,16 @@ clean; at "2026-11-30 09:00" >"$N/begin"; again "2026-11-30 10:00"
 check alarm_sent_without_a_model_run "1 1" "$rc $(sent alarm)"
 clean; at "2026-11-30 09:00" >"$N/begin"; SEND_FAIL=1 again "2026-11-30 10:00"
 check alarm_falls_back_to_a_run_when_it_cannot_be_sent 0 "$rc"
+# #24/#27: tell-owner.sh failing for any reason must never stop the tick before its verdict.
+cp "$bin/tell-owner.sh" "$T/tell-owner.keep"; chmod -x "$bin/tell-owner.sh"
+clean; again "2026-11-30 10:00"
+check "tell-owner failure on warning: tick reaches its normal verdict" "1 1 0" "$rc $(creates) $(grep -c 'tick.sh failed midway' "$N/error.log" 2>/dev/null || true)"
+check "tell-owner failure on warning: the outbox error is recorded" yes "$(grep -q 'tell-owner.sh add warn exited' "$N/error.log" && echo yes || echo no)"
+clean; at "2026-11-30 09:00" >"$N/begin"; again "2026-11-30 10:00"
+check "tell-owner failure on alarm: tick exits as one alarm run, no midway failure" "0 0" "$rc $(grep -c 'tick.sh failed midway' "$N/error.log" 2>/dev/null || true)"
+clean; table "${cl/pre-yes.sh/pre-no.sh}"; again "2026-11-30 10:00"
+check "tell-owner failure on flush: tick reaches its verdict and records it" "1 0 yes" "$rc $(grep -c 'tick.sh failed midway' "$N/error.log" 2>/dev/null || true) $(grep -q 'tell-owner.sh flush exited' "$N/error.log" && echo yes || echo no)"
+mv "$T/tell-owner.keep" "$bin/tell-owner.sh"; chmod +x "$bin/tell-owner.sh"
 unset FACTORY_CLAUDE_WEEKLY_LIMIT FACTORY_CLAUDE_WEEKLY_WARN
 
 # opencode accounts (#34): the one at its limit starts nothing and keeps its work; others carry on.
@@ -579,6 +589,8 @@ tick "2026-11-30 10:01"; rc=$?
 check "#5 precheck exit 2: no alarm, slot skipped" "1 no 0" "$rc $(grep -q 'alarm:' "$N/error.log" 2>/dev/null && echo yes || echo no) $(creates)"
 check "#5 precheck exit 2: skip-precheck-failed with exit code and error" "exit 2: HTTP 502: Bad Gateway" "$(jq -r 'select(.result=="skip-precheck-failed")|.note' "$runs")"
 check "#5 precheck exit 2: run log marks it skipped" "schedule skipped" "$(jq -r 'select(.result=="skip-precheck-failed")|.role+" "+.outcome' "$runs")"
+table "${cl/pre-fail.sh/pre-yes.sh}"; tick "2026-11-30 10:06"
+check "#24 failed lookup: the lane is tried again at its next slot" "1 1" "$(creates) $(runs_n skip-precheck-failed)"
 reset; table "${cl/pre-fail.sh/pre-slow.sh}"; setslot build-opus "2026-11-30 09:55"
 TICK_TIMEOUT_CMD="$(command -v timeout)" TICK_PRECHECK_TIMEOUT=1 tick "2026-11-30 10:01"; rc=$?
 check "#5 slow precheck: timed out, no alarm" "1 no 0" "$rc $(grep -q 'alarm:' "$N/error.log" 2>/dev/null && echo yes || echo no) $(creates)"
@@ -589,6 +601,13 @@ TICK_TIMEOUT_CMD="$(command -v timeout)" TICK_PRECHECK_TIMEOUT=20 TICK_T0="$(( $
 check "#5 hard deadline: tick exits 1, no alarm" "1 no" "$rc $(grep -q 'alarm:' "$N/error.log" 2>/dev/null && echo yes || echo no)"
 check "#5 hard deadline: no 'stopped before its verdict'" 0 "$(grep -c 'stopped before its verdict' "$N/error.log" 2>/dev/null || true)"
 check "#5 hard deadline: reason names the phase in error.log and runs.jsonl" "1 1 yes" "$(grep -c 'tick reached its .* budget in phase' "$N/error.log") $(runs_n skip-tick-deadline) $(grep -q 'skip-tick-deadline' "$N/phase" 2>/dev/null && echo no || grep -q 'precheck:build-opus' "$N/error.log" && echo yes)"
+# #24: a tick that recorded its deadline finished; the next tick must not raise "did not finish". A missing record still alarms.
+check "#24 deadline: the tick recorded its own last" "$(at "2026-11-30 10:01")" "$(cat "$N/last")"
+table "${cl/pre-fail.sh/pre-no.sh}"; tick "2026-11-30 10:06"; rc=$?
+check "#24 deadline: next tick raises no 'did not finish' alarm" "1 0" "$rc $(grep -c 'did not finish' "$N/error.log" 2>/dev/null || true)"
+reset; table "${cl/pre-fail.sh/pre-no.sh}"; at "2026-11-30 09:00" >"$N/begin"
+tick "2026-11-30 10:01"; rc=$?
+check "#24 no record: a tick that died without one still raises 'did not finish'" "1 yes" "$rc $(grep -q 'did not finish' "$N/error.log" && echo yes || echo no)"
 # #5: a slow GitHub access check is bounded as one budget, recorded with its exit code, and logs the skip.
 reset; table "$cl"; setslot build-opus "2026-11-30 09:55"
 orig_gh="$(declare -f gh)"; printf '#!/bin/sh\nsleep 30\n' >"$T/gh"; chmod +x "$T/gh"; unset -f gh
@@ -607,5 +626,38 @@ FAKE_CODEX=1 tick "2026-11-30 10:01"; FAKE_CODEX=1 tick "2026-11-30 10:06"
 check "#5 account limit: one skip-limited line a day" 1 "$(runs_n skip-limited)"
 check "#5 account limit: note names labels and limit reasons" "opus: claude out of limit until 02/01 06:00; codex: codex out of limit until 09:00" "$(jq -r 'select(.result=="skip-limited")|.note' "$runs")"
 check "#5 account limit: held stamp like the weekly limit" "2026-11-30 account-limit" "$(cat "$N/build-opus.held")"
+
+# #24: slow lookups (0.2 s per call here) shared by the build lanes finish the tick well inside its budget.
+cat >"$T/gh-slow" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$T/gh-slow.calls"
+sleep 0.2
+case "$*" in
+	*"--label factory:rework"*) echo 0 ;;
+	*"--state open --limit 200 --json labels,headRefName"*) echo '[]' ;;
+	*"--label factory:building --label builder:"*) echo 0 ;;
+	*"--label factory:building --limit 100"*) : ;;
+	*"--author example"*"--jq ."*) echo '[{"number":24,"labels":[{"name":"factory:ready"},{"name":"design:ok"},{"name":"size:large"}],"milestone":null}]' ;;
+	*"issue view 24"*"--json body"*) echo 'No dependencies.' ;;
+	*) echo '[]' ;;
+esac
+EOF
+chmod +x "$T/gh-slow"
+# Earlier #5 cases left the limit fakes always-out; restore the default fake limit probes for this run.
+printf '#!/bin/sh\n[ "${FAKE_FABLE:-}" = 1 ] || [ "${FAKE_CLAUDE:-}" = 1 ]\n' >"$bin/fable-limited.sh"
+printf '#!/bin/sh\n[ "${FAKE_CODEX:-}" = 1 ]\n' >"$bin/codex-limited.sh"
+printf '#!/bin/sh\n[ "${FAKE_PI:-}" = 1 ]\n' >"$bin/pi-limited.sh"
+printf '#!/bin/sh\n[ "${FAKE_CLAUDE:-}" = 1 ]\n' >"$bin/claude-limited.sh"
+reset; rm -f "$T/gh-slow.calls"
+table "build-opus|Dinesh|Build|opus:opus|medium|*/5 * * * *|10|has-work.sh opus|builder-opus|-" \
+	"build-opus-2|Dinesh|Build 2|opus:opus|medium|*/5 * * * *|10|has-work.sh opus|builder-opus|-" \
+	"build-sonnet|Dinesh|Build small|sonnet:sonnet|medium|*/5 * * * *|10|has-work.sh sonnet|builder-sonnet|-"
+setslot build-opus "2026-11-30 09:55"; setslot build-opus-2 "2026-11-30 09:55"; setslot build-sonnet "2026-11-30 09:55"
+export GH_BIN="$T/gh-slow"
+s=$SECONDS; tick "2026-11-30 10:01"; rc=$?; d=$((SECONDS - s)); unset GH_BIN
+calls="$(wc -l <"$T/gh-slow.calls" | tr -d ' ')"
+check "#24 slow lookups: tick reaches a verdict inside budget" "1 1 0 yes" "$rc $(creates) $(runs_n skip-precheck-timeout) $([ "$d" -le 20 ] && echo yes || echo "slow ${d}s")"
+check "#24 slow lookups: each gh answer is fetched once for all lanes" "yes 8" "$([ "$calls" -le 8 ] && echo yes || echo "no $calls") $calls"
+check "#24 slow lookups: no lookup alarm or blocked line" "0 0" "$(runs_n blocked:lookup) $(grep -c 'alarm:' "$N/error.log" 2>/dev/null || echo 0)"
 
 [ "$fails" -eq 0 ] && echo "PASS" || { echo "$fails failed"; exit 1; }
