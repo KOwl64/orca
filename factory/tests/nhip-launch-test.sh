@@ -138,4 +138,14 @@ git -C "$tmp/seed" commit -qam broken-lib && git -C "$tmp/seed" push -q origin H
 check "#317 K3 broken lib.sh, an hour after the last alarm: alarm" yes "$(r=$(lrun $((t + 7500))); [ "$r" -ge 2 ] && echo yes || echo "no ($r)")"
 check "#317 K3 broken lib.sh, five minutes later: no alarm turn" 1 "$(lrun $((t + 7800)))"
 
+# #5: one bounded window covers ls-remote + cat-file + fetch, so a slow cat-file cannot eat the tick's budget.
+real_git="$(command -v git)"; mkdir -p "$tmp/slowbin"
+printf '#!/bin/sh\ncase "$*" in *cat-file*) sleep 10 ;; esac\nexec "%s" "$@"\n' "$real_git" >"$tmp/slowbin/git"; chmod +x "$tmp/slowbin/git"
+cp "$src/bin/lib.sh" "$tmp/seed/factory/bin/lib.sh"; clean="$(push v7-clean)"
+run >/dev/null; check "#5 clean version loaded before the slow test" "$clean" "$(git -C "$live" rev-parse HEAD)"
+fix2="$(push v8-slow-catfile)"
+s=$SECONDS; out="$(PATH="$tmp/slowbin:$PATH" NHIP_NET_TIMEOUT=2 run)"; d=$((SECONDS - s))
+check "#5 slow cat-file: setup cut inside one limit, tick still runs" "tick v7-clean fast" "${out%% t0=*} $([ "$d" -le 7 ] && echo fast || echo "slow ${d}s")"
+check "#5 slow cat-file: factory-live stays on the version it had" "$clean" "$(git -C "$live" rev-parse HEAD)"
+
 [ "$fails" -eq 0 ] && echo "nhip-launch-test: all ok" || { echo "nhip-launch-test: $fails failed"; exit 1; }

@@ -16,17 +16,39 @@
 # lib.sh that stops while loading (a failing command, an unset variable, a missing tool), is logged and exits 2 or higher,
 # an alarm, never 1 ("no work"). Not 0 either: bash 3.2 with set -eu exits 0 on an unset variable in a sourced file.
 TICK_DONE=""
+# Before lib.sh loads: the phase is unknown, so keep the load-failure line short.
 trap 'rc=$?; [ -n "$TICK_DONE" ] || { c="$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
 	mkdir -p "$c/factory/nhip" && echo "$(date -u +%FT%TZ) tick.sh stopped before its verdict (code $rc), e.g. loading config.sh or lib.sh" >>"$c/factory/nhip/error.log" || true
 	[ "$rc" -gt 1 ] || rc=2; exit "$rc"; }' EXIT
 . "$(dirname "$0")/lib.sh"
 N="$STATE_DIR/nhip"; mkdir -p "$N"
 export TICK_T0="${TICK_T0:-$(date +%s)}"
+BUDGET="${TICK_BUDGET:-90}" # seconds from TICK_T0; Nhịp's precheck has 120 seconds
+# Once lib.sh is loaded the trap names the phase and elapsed seconds. A deadline kill (124/143/137 under
+# TICK_DEADLINE_ARMED) is recorded once by the outer lock holder with the phase from $N/phase, never as a load failure.
+trap 'rc=$?; [ -n "$TICK_DONE" ] || { if [ "${TICK_DEADLINE_ARMED:-}" = 1 ] && [ "$(cat "$N/phase" 2>/dev/null || echo startup)" != startup ]; then :
+	else err "tick.sh stopped before its verdict (code $rc), e.g. loading config.sh or lib.sh (phase $(cat "$N/phase" 2>/dev/null || echo startup), $(($(date +%s) - TICK_T0))s)"
+	[ "$rc" -gt 1 ] || rc=2; fi; exit "$rc"; }' EXIT
+phase() { printf '%s\n' "$1" >"$N/phase"; }
+err() { echo "$(date -u +%FT%TZ) $*" >>"$N/error.log"; }
+left_s() { echo $((TICK_T0 + BUDGET - $(date +%s))); }
+phase startup
 if [ -z "${TICK_LOCKED:-}" ]; then # one tick at a time; if another tick holds the lock, stop quietly
 	w=0; [ "${1:-}" != --seed ] || w=30 # --seed (setup-bots.sh) waits for a running tick to finish
-	rc=0; TICK_LOCKED=1 /usr/bin/lockf -k -t "$w" "$N/tick.lock" "$0" "$@" 2>/dev/null || rc=$?
+	left=$((TICK_T0 + BUDGET - $(date +%s))); [ "$left" -gt 5 ] || left=5
+	tt="${TICK_TIMEOUT_CMD-$(command -v timeout || command -v gtimeout || true)}"
+	rc=0
+	if [ -n "$tt" ]; then
+		TICK_LOCKED=1 TICK_DEADLINE_ARMED=1 /usr/bin/lockf -k -t "$w" "$N/tick.lock" "$tt" -s TERM -k 2 "$left" "$0" "$@" 2>/dev/null || rc=$?
+	else
+		TICK_LOCKED=1 TICK_DEADLINE_ARMED=1 /usr/bin/lockf -k -t "$w" "$N/tick.lock" "$0" "$@" 2>/dev/null || rc=$?
+	fi
 	TICK_DONE=1 # the locked tick's verdict, or 75: another tick holds the lock
 	[ "$rc" -eq 75 ] && exit 1
+	case "$rc" in 124 | 143 | 137)
+		why="tick reached its ${BUDGET}s budget in phase $(cat "$N/phase" 2>/dev/null || echo startup) (code $rc); slot skipped, recorded reason"
+		err "$why"; log_run nhip nhip skip-tick-deadline 0 "$why"; exit 1 ;;
+	esac
 	exit "$rc"
 fi
 B="$FACTORY_DIR/bin"; M="$FACTORY_MAIN_CHECKOUT"; P="$(basename "$M")"; TZ_="${FACTORY_TZ:-UTC}"
@@ -42,10 +64,11 @@ if [ -z "${FACTORY_STATIONS:-}" ] && [ -s "$LIVE/stations.tsv" ]; then
 	else echo "$(date -u +%FT%TZ) main changed stations.tsv after the Team panel's save; running main's table" >>"$N/error.log"; rm -rf "$LIVE"; fi
 fi
 NOW="${TICK_NOW:-$(date +%s)}"
-BUDGET="${TICK_BUDGET:-90}" # seconds from TICK_T0; stations not reached wait for the next tick (Nhịp's precheck has 120 seconds)
+CHK_TO="${TICK_CHECK_TIMEOUT:-8}" # per-check bound: limit probes, automations list, claude-runs.sh
+TO="${TICK_TIMEOUT_CMD-$(command -v timeout || command -v gtimeout || true)}"
+bounded() { local lim="$1"; shift; if [ -n "$TO" ]; then "$TO" "$lim" "$@"; else "$@"; fi; }
 rm -f "$N/.alarm"
 
-err() { echo "$(date -u +%FT%TZ) $*" >>"$N/error.log"; }
 alarm() { # reason → error.log; this tick becomes an alarm if none was raised in the last hour
 	err "alarm: $*"
 	local a; a="$(cat "$N/alarm-last" 2>/dev/null || echo 0)"
@@ -130,20 +153,24 @@ done <<<"$SLOTS" | sort -n -k1,1 -k2,2 | cut -f3 | tr '\n' ' ')"
 # Every label other than codex, omp, opencode and pi runs on Claude, so the account's 5-hour/weekly limit stops it (claude-limited.sh).
 # omp runs on OMP with an Anthropic API key (pay per token, see docs/INSTALL.md) and pi runs on Nous Portal: no subscription limit, so they are never limited here.
 LIM_fable=1 LIM_codex=1 LIM_claude=1 LIM_pi=1
+WHY_fable="" WHY_codex="" WHY_claude="" WHY_pi=""
 if [ -n "$due" ] || ls "$N"/*.lease >/dev/null 2>&1; then
-	"$B/fable-limited.sh" 2>/dev/null && LIM_fable=0
-	"$B/codex-limited.sh" 2>/dev/null && LIM_codex=0
-	"$B/claude-limited.sh" account 2>/dev/null && LIM_claude=0
-	"$B/pi-limited.sh" 2>/dev/null && LIM_pi=0
+	phase limits
+	o=""
+	o="$(bounded "$CHK_TO" "$B/fable-limited.sh" 2>&1)" && { LIM_fable=0; WHY_fable="$(head -1 <<<"$o")"; }
+	o="$(bounded "$CHK_TO" "$B/codex-limited.sh" 2>&1)" && { LIM_codex=0; WHY_codex="$(head -1 <<<"$o")"; }
+	o="$(bounded "$CHK_TO" "$B/claude-limited.sh" account 2>&1)" && { LIM_claude=0; WHY_claude="$(head -1 <<<"$o")"; }
+	o="$(bounded "$CHK_TO" "$B/pi-limited.sh" 2>&1)" && { LIM_pi=0; WHY_pi="$(head -1 <<<"$o")"; }
 fi
 limited() { case "$1" in fable) return "$LIM_fable" ;; codex) return "$LIM_codex" ;; pi) return "$LIM_pi" ;; omp | opencode) return 1 ;; *) return "$LIM_claude" ;; esac; }
+limit_why() { case "$1" in fable) echo "${WHY_fable:-fable limit}" ;; codex) echo "${WHY_codex:-codex limit}" ;; pi) echo "${WHY_pi:-pi limit}" ;; *) echo "${WHY_claude:-claude limit}" ;; esac; }
 
 # One warning to the owner when the week's Claude runs reach FACTORY_CLAUDE_WEEKLY_WARN (#31). It waits in the outbox until
 # delivered (tell-owner.sh, which then writes nhip/claude-warned), until the count falls below the level. "rearm": only that
 # last part. An unreadable count is the station loop's alarm.
 claude_warn() {
 	local c rc=0 n
-	c="$("$B/claude-runs.sh" 2>/dev/null)" || rc=$?
+	c="$(bounded "$CHK_TO" "$B/claude-runs.sh" 2>/dev/null)" || rc=$?
 	[ "$rc" -le 1 ] || return 0
 	n="${c%/*}"
 	if [ "$n" -lt "$FACTORY_CLAUDE_WEEKLY_WARN" ]; then rm -f "$N/claude-warned" "$STATE_DIR/tell/warn"; return 0; fi
@@ -173,7 +200,7 @@ for f in "$N"/*.lease; do
 	IFS=$'\t' read -r at id model started < <(jq -r '[.at, .automation_id, .model, (.started // "")] | @tsv' "$f" 2>/dev/null) || true
 	case "$at" in '' | *[!0-9]*) rm -f "$f"; err "lease $k broken, released"; continue ;; esac
 	ttl="$(ttl_of "$(row "$k" | cut -f9)")"; why=""
-	[ -n "$LISTED" ] || LISTED=1 LIST="$({ "$ORCA" automations list --json | jq -r '.result.automations[] | "\(.id)\t\(.lastRunAt // "")"'; } 2>/dev/null || echo '?')"
+	[ -n "$LISTED" ] || LISTED=1 LIST="$({ bounded "$CHK_TO" "$ORCA" automations list --json | jq -r '.result.automations[] | "\(.id)\t\(.lastRunAt // "")"'; } 2>/dev/null || echo '?')"
 	ran="$(listed "$id")"
 	if [ -z "$ran" ]; then
 		if [ -n "$started" ]; then why=ended; else why=unstarted skipnote="ended before it started"; fi
@@ -210,7 +237,21 @@ station() { # one station: precheck → machine slot → create → lease → .s
 	if [ "$pre" != - ]; then
 		# shellcheck disable=SC2086
 		set -- $pre
-		"$B/$1" "${@:2}" >/dev/null 2>&1 || { put "$N/$k.slot" "$s"; rm -f "$N/$k.wait"; return 0; }
+		phase "precheck:$k"
+		local pl prc=0 pout="" perr="" pres
+		pl=$(( $(left_s) - 10 )); [ "$pl" -gt 5 ] || pl=5
+		[ "$pl" -lt "${TICK_PRECHECK_TIMEOUT:-25}" ] || pl="${TICK_PRECHECK_TIMEOUT:-25}"
+		pout="$(bounded "$pl" "$B/$1" "${@:2}" 2>&1)" || prc=$?
+		if [ "$prc" -eq 0 ]; then :
+		elif [ "$prc" -eq 1 ]; then put "$N/$k.slot" "$s"; rm -f "$N/$k.wait"; return 0
+		else
+			perr="$(grep -m1 . <<<"$pout" || true)"
+			pres="skip-precheck-timeout"; [ "$prc" -eq 124 ] || pres="skip-precheck-failed"
+			put "$N/$k.slot" "$s"; rm -f "$N/$k.wait"
+			log_run nhip "$k" "$pres" 0 "exit $prc: ${perr:-no message}"
+			err "station $k: precheck $1 exited $prc: ${perr:-no message}"
+			return 0
+		fi
 	fi
 	# A script station (chain "script:-"): the task column is a factory/bin command that does the whole job and logs it
 	# (ship.sh, digest.sh), so no model runs: it starts in the background, one at a time (lockf), output in nhip/<key>.log.
@@ -263,7 +304,7 @@ station() { # one station: precheck → machine slot → create → lease → .s
 			if why="$("$B/opencode-limited.sh" "$prov" 2>/dev/null)"; then oc="$why"; continue; fi
 			rm -f "$N/told-$prov" ;;
 		*)
-			[ -n "$count" ] || count="$("$B/claude-runs.sh" 2>&1)" || cl=$?
+			[ -n "$count" ] || count="$(bounded "$CHK_TO" "$B/claude-runs.sh" 2>&1)" || cl=$?
 			[ "$cl" = 0 ] || continue ;;
 		esac
 		chosen="$l"; break
@@ -286,7 +327,17 @@ station() { # one station: precheck → machine slot → create → lease → .s
 	fi
 	# Every model of the chain is out of limit: a run would die at once and wake up stale at the reset, so skip this slot.
 	# A limit with no reset time ends after FACTORY_CODEX_PROBE_MIN minutes, and then a probe run goes out as before.
-	if [ -z "$chosen" ]; then put "$N/$k.slot" "$s"; rm -f "$N/$k.wait"; log_run nhip "$k" skip-limited 0 "$chain"; return 0; fi
+	if [ -z "$chosen" ]; then
+		local p q="" why="" today; today="$(date -r "$NOW" +%F)"
+		for p in "${parts[@]}"; do
+			q="${p%%:*}"; limited "$q" || continue
+			why="$why${why:+; }$q: $(limit_why "$q")"
+		done
+		[ -n "$why" ] || why="$chain"
+		[ "$(cat "$N/$k.held" 2>/dev/null)" = "$today account-limit" ] || {
+			put "$N/$k.held" "$today account-limit"; log_run nhip "$k" skip-limited 0 "$why"; }
+		put "$N/$k.slot" "$s"; rm -f "$N/$k.wait"; return 0
+	fi
 	case "$chosen" in codex | omp | opencode | pi) agent="$chosen" ;; esac
 	[ -z "$mk" ] || put "$N/trial-mark" "$mk"
 	local ea=(); [ "$eff" = - ] || ea=(--effort "$eff")
@@ -320,12 +371,19 @@ wait_slot() { # mark a station as waiting for a machine slot; the run log gets o
 # Access back after an outage (nhip/outage or auth-reported, reported or not yet): auth-cleared is written as bot-workspace.sh
 # does, so has-medic.sh drops the outage's lines (no sign-in request for an outage already over) and a later outage is reported again.
 urgent=""
+phase access-check
 if [ -n "$due" ]; then
 	t="${AUTH_TIMEOUT_CMD-$(command -v timeout || command -v gtimeout || true)}" acc="" arc=0
-	e="$(trap - ERR; GIT_TERMINAL_PROMPT=0 ${t:+$t 20} git -C "$M" ls-remote -q origin HEAD 2>&1 >/dev/null)" || { arc=$?; acc="blocked:remote git"; }
-	[ -n "$acc" ] || e="$(trap - ERR; ${t:+$t 20} gh auth status -h github.com 2>&1 >/dev/null)" || { arc=$?; acc="blocked:auth gh"; }
+	acc_lim="${TICK_ACCESS_TIMEOUT:-10}"; acc_start="$(date +%s)"
+	e="$(trap - ERR; GIT_TERMINAL_PROMPT=0 ${t:+$t "$acc_lim"} git -C "$M" ls-remote -q origin HEAD 2>&1 >/dev/null)" || { arc=$?; acc="blocked:remote git"; }
+	if [ -z "$acc" ]; then
+		left=$((acc_lim - ($(date +%s) - acc_start))); [ "$left" -gt 1 ] || left=1
+		e="$(trap - ERR; ${t:+$t "$left"} gh auth status -h github.com 2>&1 >/dev/null)" || { arc=$?; acc="blocked:auth gh"; }
+	fi
 	if [ -n "$acc" ]; then
-		[ -f "$N/outage" ] || { put "$N/outage" "$(now)"; log_run nhip auth "${acc% *}" 0 "${acc#* } failed: $(access_line "$e" "$arc")"; }
+		why="${acc#* } failed: $(access_line "$e" "$arc" "$acc_lim") (exit $arc)"
+		[ -f "$N/outage" ] || { put "$N/outage" "$(now)"; log_run nhip auth "${acc% *}" 0 "$why"; }
+		[ "$arc" -ne 124 ] || log_run nhip auth skip-access-timeout 0 "$why"
 		mk="$(awk -F'\t' '$9=="medic"{print $1; exit}' "$TABLE")"
 		if [ -n "$mk" ] && [ -n "$(slot_of "$mk")" ] && [ ! -e "$STATE_DIR/auth-reported" ]; then
 			urgent="$mk"; due="$mk $(tr ' ' '\n' <<<"$due" | { grep -vxF "$mk" || true; } | tr '\n' ' ')"
@@ -338,6 +396,7 @@ if [ -n "$due" ]; then
 fi
 
 claude_warn rearm # before this tick's runs: a count that just fell below the level may reach it again below
+phase stations
 noslot=0
 for k in $due; do
 	s="$(slot_of "$k")"
@@ -352,7 +411,8 @@ for k in $due; do
 	rc=0
 	# The outer ERR trap is off around the subshell: bash 5 fires it for any non-zero subshell, and 3 ("no slot") is not an error.
 	set +e; trap - ERR
-	(trap 'err "station $k: error $? at tick.sh:$LINENO: $BASH_COMMAND"; exit 2' ERR; set -e; station "$k" "$s")
+	phase "station:$k"
+	(trap - EXIT; trap 'err "station $k: error $? at tick.sh:$LINENO: $BASH_COMMAND"; exit 2' ERR; set -e; station "$k" "$s")
 	rc=$?; set -e
 	trap 'err "error $? at tick.sh:$LINENO: $BASH_COMMAND"; alarm "tick.sh failed midway"; verdict' ERR
 	case "$rc" in 0 | 4) ;; 3) noslot=1; wait_slot "$k" ;; *) alarm "station $k failed (code $rc)" ;; esac
@@ -360,6 +420,7 @@ done
 # A long wait for a machine slot (#286): slot-wait holds "<episode start> <last wait> <alarmed 0|1>". The episode starts at a tick
 # where the gate said no slot, ends at the next dispatch, and also restarts when no station waited for WAIT_ALARM (e.g. overnight).
 # Waiting WAIT_ALARM with nothing dispatched raises one alarm per episode, whichever station waits (the Medic too, K5).
+phase wait-alarm
 WAIT_ALARM=7200
 if [ "$noslot" = 1 ]; then
 	w0="" w1="" told=""
@@ -372,9 +433,12 @@ if [ "$noslot" = 1 ]; then
 	fi
 	put "$N/slot-wait" "$w0 $NOW ${told:-0}"
 fi
+phase claude-warn
 claude_warn
 # Disk sweep (disk-sweep.sh): started in the background so it never uses the tick's time; it decides itself whether it is due
 # (every FACTORY_DISK_SWEEP_MIN minutes, every tick while the disk is low). Its output goes to nhip/disk-sweep.log.
+phase disk-sweep
 [ "${FACTORY_DISK_SWEEP:-1}" = 0 ] || (cd / && nohup bash "$B/disk-sweep.sh" >>"$N/disk-sweep.log" 2>&1 </dev/null &)
+phase verdict
 put "$N/last" "$NOW"
 verdict

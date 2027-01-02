@@ -29,25 +29,34 @@ fi
 # is not a quiet "running behind". The next tick tries again, so it heals once the cause is gone.
 NHIP_ERR=""
 err() { NHIP_ERR="$*"; mkdir -p "$common/factory/nhip" && echo "$(date -u +%FT%TZ) nhip.sh: $*" >>"$common/factory/nhip/error.log"; }
-# 1. The newest origin/main, only with a time limit (never unbounded: the precheck has 120 s). ls-remote takes no lock;
-#    fetch only when that commit is not here yet (parallel fetches collide). Any failure: use the local origin/main.
+# 1. The newest origin/main, inside ONE time limit (never unbounded: the precheck has 120 s). ls-remote takes no lock;
+#    cat-file and fetch only when that commit is not here yet (parallel fetches collide). Any failure or timeout: use the
+#    local origin/main. One window covers all three, so a slow cat-file cannot add to ls-remote's and fetch's budgets.
 to="${NHIP_TIMEOUT_CMD-$(command -v timeout || command -v gtimeout || true)}"; lim="${NHIP_NET_TIMEOUT:-15}"
-target="" sha=""
+target=""
 if [ -n "$to" ]; then
-	sha="$("$to" "$lim" git -C "$main" ls-remote origin "refs/heads/$base" 2>/dev/null | cut -f1)"
-	if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-		git_ cat-file -e "$sha^{commit}" 2>/dev/null || "$to" "$lim" git -C "$main" fetch -q origin "$base" 2>/dev/null
-		git_ cat-file -e "$sha^{commit}" 2>/dev/null && target="$sha"
-	fi
+	target="$("$to" "$lim" bash -c '
+		main="$1"; base="$2"
+		sha="$(git -C "$main" ls-remote origin "refs/heads/$base" 2>/dev/null | cut -f1)"
+		[ ${#sha} -eq 40 ] || exit 0
+		git -C "$main" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$main" fetch -q origin "$base" 2>/dev/null || exit 0
+		git -C "$main" cat-file -e "$sha^{commit}" 2>/dev/null && git -C "$main" rev-parse -q --verify "$sha^{commit}"
+	' _ "$main" "$base" 2>/dev/null)" || target=""
 fi
 [ -n "$target" ] || target="$(git_ rev-parse -q --verify "refs/remotes/origin/$base^{commit}")" || target=""
-# 2. factory-live: created if missing, forced to target (no person or run edits it).
+# 2. factory-live: created if missing, forced to target (no person or run edits it), also under the limit.
+wt() { local path="$1" what="$2" out rc=0; shift 2
+	if [ -n "$to" ]; then out="$("$to" "$lim" git -C "$path" "$@" 2>&1)" || rc=$?
+	else out="$(git -C "$path" "$@" 2>&1)" || rc=$?; fi
+	[ "$rc" -eq 0 ] || err "$what (exit $rc): $(head -1 <<<"$out")"
+	return "$rc"
+}
 if [ -n "$target" ]; then
 	if ! git -C "$live" rev-parse -q --verify HEAD >/dev/null 2>&1; then
 		git_ worktree prune 2>/dev/null
-		out="$(git_ worktree add -q --detach "$live" "$target" 2>&1)" || err "could not create $live at $target: $(head -1 <<<"$out")"
+		wt "$main" "could not create $live at $target" worktree add -q --detach "$live" "$target" || :
 	elif [ "$(git -C "$live" rev-parse HEAD)" != "$target" ]; then
-		out="$(git -C "$live" checkout -q -f --detach "$target" 2>&1)" || err "could not move $live to $target, running what is there: $(head -1 <<<"$out")"
+		wt "$live" "could not move $live to $target, running what is there" checkout -q -f --detach "$target" || :
 	fi
 else err "no origin/$base to run; running what is there"; fi
 # 3. This tick runs factory-live's tick.sh.
