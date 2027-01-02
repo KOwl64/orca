@@ -13,20 +13,20 @@
 #key	bot	name	chain	effort	cron	grace	precheck	section	task
 build-opus	Dinesh	Build (Opus)	pi:nous/tencent/hy4.1-flash,opus:opus	-	*/5 * * * *	10	has-work.sh opus	builder-opus	-
 build-opus-2	Dinesh	Build (Opus, lane 2)	pi:nous/tencent/hy4.1-flash,opus:opus	-	*/5 * * * *	10	has-work.sh opus	builder-opus	-
-build-sonnet	Dinesh	Build (Sonnet)	sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
-build-sonnet-2	Dinesh	Build (Sonnet, lane 2)	sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
-build-sonnet-3	Dinesh	Build (Sonnet, lane 3)	sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
+build-sonnet	Dinesh	Build (Sonnet)	pi:nous/tencent/hy4.1-flash,sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
+build-sonnet-2	Dinesh	Build (Sonnet, lane 2)	pi:nous/tencent/hy4.1-flash,sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
+build-sonnet-3	Dinesh	Build (Sonnet, lane 3)	pi:nous/tencent/hy4.1-flash,sonnet:sonnet	medium	*/5 * * * *	10	has-work.sh sonnet	builder-sonnet	-
 build-trial	Dinesh	Build (trial)	opencode:opencode-go/deepseek-v4.1-flash	-	*/5 * * * *	10	has-work.sh trial	builder-trial	-
 check	Gilfoyle	Check (large)	pi:nous/tencent/hy4.1-flash,opus:opus	-	*/5 * * * *	10	solo.sh check-small next-pr.sh check large	checker	-
-check-small	Gilfoyle	Check (small)	sonnet:sonnet,opus:opus	medium	*/5 * * * *	10	solo.sh check next-pr.sh check small	checker	-
+check-small	Gilfoyle	Check (small)	pi:nous/tencent/hy4.1-flash,sonnet:sonnet,opus:opus	medium	*/5 * * * *	10	solo.sh check next-pr.sh check small	checker	-
 finish	Laurie	Finish stranded builds	script:-	-	*/15 * * * *	10	-	shipper	finish-stranded.sh
 ship	Laurie	Ship	script:-	-	*/5 * * * *	10	next-pr.sh approved	shipper	ship.sh
 digest	Laurie	Digest	script:-	-	0 21 * * *	720	-	shipper	digest.sh
-medic	Laurie	Medic	codex:gpt-6-luna,sonnet:sonnet	medium	5 8-23 * * *	10	has-medic.sh	medic	-
+medic	Laurie	Medic	pi:nous/tencent/hy4.1-flash,codex:gpt-6-luna,sonnet:sonnet	medium	5 8-23 * * *	10	has-medic.sh	medic	-
 security	Gilfoyle	Weekly security	codex:gpt-6-luna,opus:opus	high	0 18 * * 5	720	-	security	-
 compass	Monica	Weekly compass	opus:opus	high	30 8 * * 1	720	-	navigator	the Weekly compass run: follow the PLAYBOOK section "Weekly compass"
 health	Richard	Codebase health	opus:opus	high	0 10 * * 0	720	-	architect	the codebase health check
 improve-week	Laurie	Weekly improve	sonnet:sonnet	medium	0 17 * * 5	720	-	improver	the weekly review: read the last 7 days of runs.jsonl; clean old worktrees with factory/bin/bot-cleanup.sh
 # ORCA has no marketing team: the liaison rows are off, and FACTORY_LIAISON_ISSUE is empty.
-triage	Monica	Triage	sonnet:sonnet	low	20 8-23 * * *	10	has-triage.sh	triage	the triage run: follow the PLAYBOOK section "Triage"
-stuck	Monica	Stuck report	sonnet:sonnet	low	40 8-23 * * *	10	stuck.sh --precheck	stuck	the stuck report: follow the PLAYBOOK section "Stuck report"
+triage	Monica	Triage	pi:nous/tencent/hy4.1-flash,sonnet:sonnet	low	20 8-23 * * *	10	has-triage.sh	triage	the triage run: follow the PLAYBOOK section "Triage"
+stuck	Monica	Stuck report	pi:nous/tencent/hy4.1-flash,sonnet:sonnet	low	40 8-23 * * *	10	stuck.sh --precheck	stuck	the stuck report: follow the PLAYBOOK section "Stuck report"
