@@ -43,7 +43,7 @@ digest_issue() {
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 access_line() { # error-output exit-code: the one line kept from a failed git/gh access check (#128, #246), token-like strings masked
 	local line; line="$( { grep -m1 -E '^ *X ' <<<"$1" || grep -m1 . <<<"$1" || true; } | sed -E 's/^ *X //; s/(gh[opsu]_|github_pat_)[A-Za-z0-9_]+/***/g' | cut -c1-200)"
-	[ -n "$line" ] || [ "${2:-}" != 124 ] || line="no answer within 20 seconds"   # timeout exits 124 with an empty stderr
+	[ -n "$line" ] || [ "${2:-}" != 124 ] || line="no answer within ${3:-20} seconds" # timeout exits 124 with an empty stderr
 	echo "${line:-no message}"
 }
 
@@ -99,7 +99,7 @@ run_words() { # station result ref
 	esac
 	case "$r" in
 	claimed|claimed-rework) outcome=claimed ;; noship) outcome=changes ;; fail|deps-error) outcome=failed ;;
-	skipped-deps|wip-full|lease-*|skip-grace|skip-limited|skip-budget|skip-claude-limit|wait-slot) outcome=skipped ;; yielded) outcome=released ;; escalated) outcome=handed-off ;;
+	skipped-deps|wip-full|lease-*|skip-grace|skip-limited|skip-budget|skip-claude-limit|skip-access-timeout|skip-precheck-failed|skip-precheck-timeout|skip-tick-deadline|wait-slot) outcome=skipped ;; yielded) outcome=released ;; escalated) outcome=handed-off ;;
 	stuck) outcome=needs-human ;;
 	opened|moved|pass|changes|failed|blocked|merged|dispatched|skipped|stale|released|dropped|handed-off|needs-human) outcome="$r" ;;
 	*) outcome=info ;;

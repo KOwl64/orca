@@ -7,6 +7,7 @@ export FACTORY_LEDGER_DIRECT=1
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 export T; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory"
+git init -q --bare "$T/origin.git" && git -C "$T/repo" remote add origin "$T/origin.git"
 cd "$T/repo"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails+1)); fi; }
@@ -169,7 +170,6 @@ factory/bin/has-work.sh trial >/dev/null 2>&1; check trial_both_marks_no_work 1 
 factory/bin/has-work.sh trial >/dev/null 2>&1
 check trial_both_marks_reason_logged_once 1 "$(grep -c '"ref":"issue#82","result":"skip-both-marks"' "$(git rev-parse --git-common-dir)/factory/runs.jsonl")"
 # A stranded build (#34): pushed, gate passed, run gone → its PR is opened from the branch; nothing is built again.
-git init -q --bare "$T/origin.git"; git remote add origin "$T/origin.git"
 git -c user.email=a@b -c user.name=a commit -q --allow-empty -m x; git push -q origin HEAD:refs/heads/factory/90-x
 printf '#!/bin/sh\necho "$1 $(git rev-parse --abbrev-ref HEAD)" >>"%s/opened"\n' "$T" >factory/bin/open-pr.sh
 echo '[]' >"$T/prs.json"; export STRANDED=1; rm -f "$(git rev-parse --git-common-dir)/factory/nhip"/*.lease
