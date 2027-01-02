@@ -569,4 +569,43 @@ reset; table "$tr_"; FAKE_MARK=trial:opencode tick "2026-11-30 10:00"
 check trial_opencode_model yes "$(has "$(created 1)" "--model opencode-go/deepseek-v4.1-flash")"
 reset; table "$tr_"; FAKE_MARK= tick "2026-11-30 10:00"; check trial_no_mark_no_run 0 "$(creates)"
 
+# #5: a lookup failure in a precheck is a recorded skip, never "no work" and never an alarm.
+printf '#!/bin/sh\necho "HTTP 502: Bad Gateway" >&2\nexit 2\n' >"$bin/pre-fail.sh"
+printf '#!/bin/sh\nsleep 30\n' >"$bin/pre-slow.sh"
+chmod +x "$bin/pre-fail.sh" "$bin/pre-slow.sh"
+cl="build-opus|Dinesh|Build|opus:opus|medium|*/5 * * * *|10|pre-fail.sh|builder-opus|-"
+reset; table "$cl"; setslot build-opus "2026-11-30 09:55"
+tick "2026-11-30 10:01"; rc=$?
+check "#5 precheck exit 2: no alarm, slot skipped" "1 no 0" "$rc $(grep -q 'alarm:' "$N/error.log" 2>/dev/null && echo yes || echo no) $(creates)"
+check "#5 precheck exit 2: skip-precheck-failed with exit code and error" "exit 2: HTTP 502: Bad Gateway" "$(jq -r 'select(.result=="skip-precheck-failed")|.note' "$runs")"
+check "#5 precheck exit 2: run log marks it skipped" "schedule skipped" "$(jq -r 'select(.result=="skip-precheck-failed")|.role+" "+.outcome' "$runs")"
+reset; table "${cl/pre-fail.sh/pre-slow.sh}"; setslot build-opus "2026-11-30 09:55"
+TICK_TIMEOUT_CMD="$(command -v timeout)" TICK_PRECHECK_TIMEOUT=1 tick "2026-11-30 10:01"; rc=$?
+check "#5 slow precheck: timed out, no alarm" "1 no 0" "$rc $(grep -q 'alarm:' "$N/error.log" 2>/dev/null && echo yes || echo no) $(creates)"
+check "#5 slow precheck: skip-precheck-timeout in run log" 1 "$(runs_n skip-precheck-timeout)"
+# #5: every mandatory check stays inside a hard deadline; a tick killed anyway leaves a reason, never "stopped before its verdict".
+reset; table "${cl/pre-fail.sh/pre-slow.sh}"; setslot build-opus "2026-11-30 09:55"
+TICK_TIMEOUT_CMD="$(command -v timeout)" TICK_PRECHECK_TIMEOUT=20 TICK_T0="$(( $(date +%s) - 88 ))" tick "2026-11-30 10:01"; rc=$?
+check "#5 hard deadline: tick exits 1, no alarm" "1 no" "$rc $(grep -q 'alarm:' "$N/error.log" 2>/dev/null && echo yes || echo no)"
+check "#5 hard deadline: no 'stopped before its verdict'" 0 "$(grep -c 'stopped before its verdict' "$N/error.log" 2>/dev/null || true)"
+check "#5 hard deadline: reason names the phase in error.log and runs.jsonl" "1 1 yes" "$(grep -c 'tick reached its .* budget in phase' "$N/error.log") $(runs_n skip-tick-deadline) $(grep -q 'skip-tick-deadline' "$N/phase" 2>/dev/null && echo no || grep -q 'precheck:build-opus' "$N/error.log" && echo yes)"
+# #5: a slow GitHub access check is bounded as one budget, recorded with its exit code, and logs the skip.
+reset; table "$cl"; setslot build-opus "2026-11-30 09:55"
+orig_gh="$(declare -f gh)"; printf '#!/bin/sh\nsleep 30\n' >"$T/gh"; chmod +x "$T/gh"; unset -f gh
+real_to="$(command -v timeout)"
+printf '#!/bin/sh\nlim="$1"; shift\nif [ "$1" = gh ]; then shift; exec "%s" "$lim" "$T/gh" "$@"; fi\nexec "%s" "$lim" "$@"\n' "$real_to" "$real_to" >"$T/tmo"; chmod +x "$T/tmo"
+AUTH_TIMEOUT_CMD="$T/tmo" TICK_ACCESS_TIMEOUT=1 tick "2026-11-30 10:01"; rc=$?
+rm -f "$T/gh" "$T/tmo"
+eval "$orig_gh"; export -f gh
+check "#5 access timeout: no alarm" "1 no" "$rc $(grep -q 'alarm:' "$N/error.log" 2>/dev/null && echo yes || echo no)"
+check "#5 access timeout: blocked:auth with exit code and skip line" "1 1" "$(jq -s '[.[]|select(.result=="blocked:auth" and (.note|test("exit 124|no answer within 1 seconds")))]|length' "$runs") $(runs_n skip-access-timeout)"
+# #5: account-limit skip names the label and limit reason once a day, distinct from weekly run count.
+printf '#!/bin/sh\necho "claude out of limit until 02/01 06:00"\n' >"$bin/claude-limited.sh"
+printf '#!/bin/sh\n[ "${FAKE_CODEX:-}" = 1 ] && echo "codex out of limit until 09:00"\n' >"$bin/codex-limited.sh"
+reset; table "build-opus|Dinesh|Build|opus:opus,codex:gpt-x|medium|*/5 * * * *|10|pre-yes.sh|builder-opus|-"; setslot build-opus "2026-11-30 09:55"
+FAKE_CODEX=1 tick "2026-11-30 10:01"; FAKE_CODEX=1 tick "2026-11-30 10:06"
+check "#5 account limit: one skip-limited line a day" 1 "$(runs_n skip-limited)"
+check "#5 account limit: note names labels and limit reasons" "opus: claude out of limit until 02/01 06:00; codex: codex out of limit until 09:00" "$(jq -r 'select(.result=="skip-limited")|.note' "$runs")"
+check "#5 account limit: held stamp like the weekly limit" "2026-11-30 account-limit" "$(cat "$N/build-opus.held")"
+
 [ "$fails" -eq 0 ] && echo "PASS" || { echo "$fails failed"; exit 1; }

@@ -6,6 +6,7 @@ export FACTORY_LEDGER_DIRECT=1 # test this copy of factory/bin, not origin/main 
 src="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory"
+git init -q --bare "$tmp/origin.git" && git -C "$tmp/repo" remote add origin "$tmp/origin.git"
 cat "$tmp/repo/factory/tests/fixtures/test-config.sh" >>"$tmp/repo/factory/config.sh"
 echo FACTORY_WIP_SONNET=1 >>"$tmp/repo/factory/config.sh"   # the cases below are about a single free slot
 bin="$tmp/repo/factory/bin"
@@ -53,6 +54,7 @@ gh() {
 	esac
 }
 export -f gh
+{ echo '#!/usr/bin/env bash'; declare -f gh; echo 'gh "$@"'; } >"$tmp/gh-bin"; chmod +x "$tmp/gh-bin"; export GH_BIN="$tmp/gh-bin"
 issue() { local n="$1"; shift; jq -cn --argjson n "$n" '$ARGS.positional|{number:$n,title:"Task \($n)",labels:.}' --args "$@"; }
 fixture() { jq -s . >"$FIX"; }
 labels_of() { jq -r --argjson n "$1" '.[]|select(.number==$n)|.labels|sort|join(",")' "$FIX"; }
@@ -106,8 +108,8 @@ check "K5 old lock + 8 runs: rounds with ≠1 taker" 0 "$bad"
 { issue 5 factory:ready builder:sonnet | jq -c '.body="**Depends on: #11 (merge first).**"'; } | fixture
 : > "$state/runs.jsonl"
 GH_FAIL_STATE=11 "$bin/has-work.sh" sonnet >/dev/null 2>"$tmp/hw.err"; rc=$?
-check "K6 precheck opens no run" 1 "$rc"
-check "K6 precheck reports the lookup error" 1 "$(grep -c 'could not read the state of #11' "$tmp/hw.err")"
+check "K6 precheck reports the lookup failure, not 'no work'" 2 "$rc"
+check "K6 precheck records blocked:lookup with the cause" 1 "$(jq -s '[.[]|select(.result=="blocked:lookup" and (.note|contains("#11")))]|length' "$state/runs.jsonl")"
 out="$(GH_FAIL_STATE=11 "$bin/claim.sh" sonnet 2>"$tmp/cl.err")"; rc=$?
 check "K6 claim non-zero exit" 1 "$rc"
 check "K6 claim prints no ISSUE" "" "$(sed -n 's/^ISSUE=//p' <<<"$out")"
