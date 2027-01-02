@@ -33,6 +33,9 @@ phase() { printf '%s\n' "$1" >"$N/phase"; }
 err() { echo "$(date -u +%FT%TZ) $*" >>"$N/error.log"; }
 left_s() { echo $((TICK_T0 + BUDGET - $(date +%s))); }
 phase startup
+NOW="${TICK_NOW:-$(date +%s)}"
+export TICK_NOW="${TICK_NOW:-$NOW}" # the deadline holder and the tick share one clock; has-work uses it for the claim window
+put() { printf '%s\n' "$2" >"$1.tmp.$$" && mv "$1.tmp.$$" "$1"; } # file content, written as tmp+mv
 if [ -z "${TICK_LOCKED:-}" ]; then # one tick at a time; if another tick holds the lock, stop quietly
 	w=0; [ "${1:-}" != --seed ] || w=30 # --seed (setup-bots.sh) waits for a running tick to finish
 	left=$((TICK_T0 + BUDGET - $(date +%s))); [ "$left" -gt 5 ] || left=5
@@ -47,7 +50,11 @@ if [ -z "${TICK_LOCKED:-}" ]; then # one tick at a time; if another tick holds t
 	[ "$rc" -eq 75 ] && exit 1
 	case "$rc" in 124 | 143 | 137)
 		why="tick reached its ${BUDGET}s budget in phase $(cat "$N/phase" 2>/dev/null || echo startup) (code $rc); slot skipped, recorded reason"
-		err "$why"; log_run nhip nhip skip-tick-deadline 0 "$why"; exit 1 ;;
+		err "$why"; log_run nhip nhip skip-tick-deadline 0 "$why"
+		# A recorded deadline is a finished tick for the "did not finish" guard (only when this tick wrote its own begin;
+		# a tick killed before begin leaves an earlier missing record to alarm, #24).
+		[ "$(cat "$N/begin" 2>/dev/null || echo 0)" = "$NOW" ] && put "$N/last" "$NOW"
+		exit 1 ;;
 	esac
 	exit "$rc"
 fi
@@ -63,7 +70,6 @@ if [ -z "${FACTORY_STATIONS:-}" ] && [ -s "$LIVE/stations.tsv" ]; then
 	elif [ "$(git hash-object "$TABLE" 2>/dev/null)" = "$(head -1 "$LIVE/stations.base" 2>/dev/null)" ]; then TABLE="$LIVE/stations.tsv"
 	else echo "$(date -u +%FT%TZ) main changed stations.tsv after the Team panel's save; running main's table" >>"$N/error.log"; rm -rf "$LIVE"; fi
 fi
-NOW="${TICK_NOW:-$(date +%s)}"
 CHK_TO="${TICK_CHECK_TIMEOUT:-8}" # per-check bound: limit probes, automations list, claude-runs.sh
 TO="${TICK_TIMEOUT_CMD-$(command -v timeout || command -v gtimeout || true)}"
 bounded() { local lim="$1"; shift; if [ -n "$TO" ]; then "$TO" "$lim" "$@"; else "$@"; fi; }
@@ -78,13 +84,29 @@ alarm() { # reason → error.log; this tick becomes an alarm if none was raised 
 verdict() {
 	TICK_DONE=1; trap - ERR; set +e
 	if [ -f "$N/.alarm" ]; then
-		"$B/tell-owner.sh" add alarm "Factory alarm ($P): $(tail -1 "$N/error.log")"
-		"$B/tell-owner.sh" flush alarm >/dev/null 2>&1 || exit 0
+		local trc=0
+		"$B/tell-owner.sh" add alarm "Factory alarm ($P): $(tail -1 "$N/error.log")" || trc=$?
+		if [ "$trc" -ne 0 ]; then err "tell-owner.sh add alarm exited $trc; alarm run needed"; exit 0; fi
+		"$B/tell-owner.sh" flush alarm >/dev/null 2>&1 || trc=$?
+		if [ "$trc" -ne 0 ]; then err "tell-owner.sh flush alarm exited $trc; alarm run needed"; exit 0; fi
 	fi
-	"$B/tell-owner.sh" flush >/dev/null 2>&1; exit 1
+	trc=0
+	"$B/tell-owner.sh" flush >/dev/null 2>&1 || trc=$?
+	if [ "$trc" -ne 0 ]; then
+		# An unsent notice with no workflow is expected (kept in $STATE/tell); a failure with nothing queued is the script.
+		if [ -z "$(ls -A "$STATE_DIR/tell" 2>/dev/null)" ]; then err "tell-owner.sh flush exited $trc"
+		else echo "$(now) factory: tell-owner.sh flush exited $trc (notices kept in $STATE_DIR/tell)" >>"$STATE_DIR/logs/errors.log"; fi
+	fi
+	exit 1
 }
 trap 'err "error $? at tick.sh:$LINENO: $BASH_COMMAND"; alarm "tick.sh failed midway"; verdict' ERR
-put() { printf '%s\n' "$2" >"$1.tmp.$$" && mv "$1.tmp.$$" "$1"; } # file content, written as tmp+mv
+# Messages to the owner must never stop the tick: an outbox write that fails is recorded and retried on the next tick.
+tell_add() { # key text
+	local rc=0
+	"$B/tell-owner.sh" add "$1" "$2" || rc=$?
+	[ "$rc" -eq 0 ] || err "tell-owner.sh add $1 exited $rc; message not queued"
+	return 0
+}
 
 slots() { # prints "key<TAB>slot": epoch of the latest cron time ≤ NOW (in FACTORY_TZ, searching back 8 days)
 	python3 -I - "$NOW" "$TZ_" "$TABLE" <<'PY'
@@ -129,6 +151,8 @@ if [ "${1:-}" = --seed ]; then
 	while IFS=$'\t' read -r k s; do [ -f "$N/$k.slot" ] || put "$N/$k.slot" "$s"; done <<<"$SLOTS"
 	TICK_DONE=1; exit 0
 fi
+# One gh-answer cache per tick, shared by every lane's precheck (has-work.sh); a new tick starts with an empty cache (#24).
+PICK_CACHE_DIR="$N/pick-cache/$NOW"; rm -rf "$N/pick-cache"; mkdir -p "$PICK_CACHE_DIR"; export PICK_CACHE_DIR
 
 if [ -f "$N/paused" ]; then # paused by the owner; after 24 hours remind once
 	[ -n "$(find "$N/paused" -mmin +1440)" ] && [ ! -f "$N/paused-told" ] && { touch "$N/paused-told"; alarm "Nhịp paused for over 24 hours ($N/paused)"; }
@@ -176,7 +200,7 @@ claude_warn() {
 	if [ "$n" -lt "$FACTORY_CLAUDE_WEEKLY_WARN" ]; then rm -f "$N/claude-warned" "$STATE_DIR/tell/warn"; return 0; fi
 	[ "${1:-}" != rearm ] && [ ! -f "$N/claude-warned" ] && [ ! -f "$STATE_DIR/tell/warn" ] || return 0
 	err "warning: $n of the ${c#*/} Claude runs allowed in 7 days are used."
-	"$B/tell-owner.sh" add warn "$n of the ${c#*/} Claude runs allowed in 7 days are used. At ${c#*/}, new Claude work waits."
+	tell_add warn "$n of the ${c#*/} Claude runs allowed in 7 days are used. At ${c#*/}, new Claude work waits."
 }
 
 # Release a lease: (b) past the station's TTL, (e) the run is over: Orca deletes a one-off run's automation when its run ends,
@@ -240,7 +264,7 @@ station() { # one station: precheck → machine slot → create → lease → .s
 		phase "precheck:$k"
 		local pl prc=0 pout="" perr="" pres
 		pl=$(( $(left_s) - 10 )); [ "$pl" -gt 5 ] || pl=5
-		[ "$pl" -lt "${TICK_PRECHECK_TIMEOUT:-25}" ] || pl="${TICK_PRECHECK_TIMEOUT:-25}"
+		[ "$pl" -lt "${TICK_PRECHECK_TIMEOUT:-45}" ] || pl="${TICK_PRECHECK_TIMEOUT:-45}" # shared has-work cache: a cold lane may need ~9 calls × 4 s
 		pout="$(bounded "$pl" "$B/$1" "${@:2}" 2>&1)" || prc=$?
 		if [ "$prc" -eq 0 ]; then :
 		elif [ "$prc" -eq 1 ]; then put "$N/$k.slot" "$s"; rm -f "$N/$k.wait"; return 0
@@ -320,7 +344,7 @@ station() { # one station: precheck → machine slot → create → lease → .s
 	fi
 	# An opencode account is out: the work waits (a daily or weekly station keeps its slot) and the owner is told once.
 	if [ -z "$chosen" ] && [ -n "$oc" ]; then
-		[ -f "$N/told-$prov" ] || { : >"$N/told-$prov"; "$B/tell-owner.sh" add "limit-$prov" "Factory: $oc. Its work waits and starts again by itself."; }
+		[ -f "$N/told-$prov" ] || { : >"$N/told-$prov"; tell_add "limit-$prov" "Factory: $oc. Its work waits and starts again by itself."; }
 		[ "$(cat "$N/$k.held" 2>/dev/null)" = "$(date -r "$NOW" +%F) oc" ] || { put "$N/$k.held" "$(date -r "$NOW" +%F) oc"; log_run nhip "$k" skip-limited 0 "$oc"; }
 		[ "$grace" -gt 10 ] || put "$N/$k.slot" "$s"
 		rm -f "$N/$k.wait"; return 0

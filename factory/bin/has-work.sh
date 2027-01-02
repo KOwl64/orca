@@ -5,6 +5,8 @@
 # and four of them woke only to say "WIP full" (14/12/2026: 39 of ~74 builder runs in 24 h), and one rework PR sent both
 # Opus lanes (one ended "stale").
 # A network, auth or rate-limit failure is bounded, recorded with its exit code and error, and exits 2: never "no work" (1).
+# The tracker is read through gh only (no per-lane git fetch: a 34k-ref fetch took 3–14 s and was the 10 s timeout, #24).
+# Within one tick (PICK_CACHE_DIR set by tick.sh) each gh answer is fetched once and shared by every lane; failures are cached too.
 # Tests: factory/tests/has-work-test.sh
 . "$(dirname "$0")/lib.sh"
 lane="${1:?lane opus|sonnet}"
@@ -19,18 +21,34 @@ if [ -z "${GH_BIN:-}" ] && [ "$(type -t gh 2>/dev/null)" = function ]; then
 	printf '#!/usr/bin/env bash\ngh_fn "$@"\n' >"$D/gh"; chmod +x "$D/gh"; GH_BIN="$D/gh"
 fi
 GH_BIN="${GH_BIN:-$(command -v gh)}"
-# Every gh call (including lib-line.sh's helpers) and the fetch get the same bound and stderr capture.
-gh() { local rc=0
-	if [ -n "$TO" ]; then "$TO" "$CALL_TO" "$GH_BIN" "$@" 2>>"$ERR_FILE" || rc=$?
-	else "$GH_BIN" "$@" 2>>"$ERR_FILE" || rc=$?; fi
+# Every gh call (including lib-line.sh's helpers) gets the same bound and stderr capture.
+# PICK_CACHE_DIR is per tick: a command's stdout, stderr and exit code are stored once, so later lanes in the same tick
+# do not repeat the network call; the next tick's directory is new, so a failed or stale lookup is tried again next slot.
+gh() { local rc=0 base="" key="" out="$D/call.out" errf="$D/call.err"
+	if [ -n "${PICK_CACHE_DIR:-}" ]; then
+		mkdir -p "$PICK_CACHE_DIR"
+		key="$(printf '%s\0' "$@" | cksum | awk '{print $1"-"$2}')"
+		base="$PICK_CACHE_DIR/$key"
+		if [ -f "$base.rc" ]; then
+			rc="$(cat "$base.rc")"
+			cat "$base.out" 2>/dev/null || true
+			cat "$base.err" 2>/dev/null >>"$ERR_FILE" || true
+			[ "$rc" -eq 0 ] || { echo "$rc" >"$FAIL_FILE"; echo "factory: gh exited $rc: $*" >>"$ERR_FILE"; }
+			return "$rc"
+		fi
+	fi
+	: >"$out"; : >"$errf"
+	if [ -n "$TO" ]; then "$TO" "$CALL_TO" "$GH_BIN" "$@" >"$out" 2>"$errf" || rc=$?
+	else "$GH_BIN" "$@" >"$out" 2>"$errf" || rc=$?; fi
+	cat "$errf" >>"$ERR_FILE"
+	cat "$out"
+	if [ -n "$base" ]; then
+		cp "$out" "$base.out"; cp "$errf" "$base.err"; printf '%s' "$rc" >"$base.rc"
+	fi
 	[ "$rc" -eq 0 ] || { echo "$rc" >"$FAIL_FILE"; echo "factory: gh exited $rc: $*" >>"$ERR_FILE"; }
 	return "$rc"
 }
 pick() {
-	local rc=0
-	if [ -n "$TO" ]; then "$TO" "$CALL_TO" git -C "$REPO_ROOT" fetch -q origin 2>>"$ERR_FILE" || rc=$?
-	else git -C "$REPO_ROOT" fetch -q origin 2>>"$ERR_FILE" || rc=$?; fi
-	[ "$rc" -eq 0 ] || return "$rc"
 	fresh() { # lane glob -> how many build leases were dispatched within the claim window
 		local now win n=0 f at
 		now="${TICK_NOW:-$(date +%s)}"; win=$((${FACTORY_CLAIM_WINDOW_MIN:-8} * 60))
@@ -85,6 +103,7 @@ if [ "$rc" -gt 1 ] || [ -s "$FAIL_FILE" ]; then
 	note="exit $rc: $errline"
 	log_run nhip "builder-$lane" blocked:lookup 0 "$note"
 	echo "$(now) factory: work picker lookup failed (builder-$lane): $note" >>"$STATE_DIR/logs/errors.log"
+	echo "work picker lookup failed (builder-$lane): $note" >&2
 	exit 2
 fi
 exit "$rc"
