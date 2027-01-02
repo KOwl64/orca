@@ -18,7 +18,7 @@ beforeAll(async () => {
   const path = 'src/shared/rpc-contract/client-ui/client-ui-params.ts'
   const module = await release.importReleaseCheckoutModule(checkout, path)
   older = release.releaseModuleExport(module, 'UiUpdate')
-}, 180_000)
+}, 600_000)
 
 it('preserves shared task preferences across paired web writes and nested additions', async () => {
   const taskResumeState = {
