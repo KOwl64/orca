@@ -121,4 +121,45 @@ rm -f "$st/auth-reported" "$st/auth-cleared"; echo 2026-12-08T10:21:00Z >"$st/nh
 "$bin/bot-workspace.sh" review >/dev/null 2>&1
 check "#246 access back with an unreported outage: auth-cleared written, mark gone" "yes no" "$([ -s "$st/auth-cleared" ] && echo yes || echo no) $([ -e "$st/nhip/outage" ] && echo yes || echo no)"
 
+# #34: one worktree per live lease (four cases).
+new_lease() { # key at → a Nhịp lease file in the test state
+	mkdir -p "$st/nhip"
+	jq -nc --arg id a1 --arg m sonnet --argjson at "$2" --argjson slot "$2" '{at:$at, slot:$slot, automation_id:$id, model:$m}' >"$st/nhip/$1.lease"
+}
+
+# 1. Same station and lease twice: same path, changes untouched, no new worktree, one lease-started.
+: >"$runs"; before="$(nwt)"; new_lease review 1700000000
+a="$("$bin/bot-workspace.sh" review review:1700000000 2>/dev/null)"; rc=$?
+check "#34 first call for a lease: exit 0, one new worktree" "0 $((before + 1))" "$rc $(nwt)"
+echo untouched >"$a/sentinel"
+b="$("$bin/bot-workspace.sh" review review:1700000000 2>/dev/null)"; rc=$?
+check "#34 same lease: same path, no new worktree, changes untouched" "0 $a $((before + 1)) untouched" "$rc $b $(nwt) $(cat "$a/sentinel" 2>/dev/null)"
+check "#34 same lease: only one lease-started line" 1 "$(jq -s '[.[]|select(.result=="lease-started" and .ref=="review")]|length' "$runs")"
+
+# 2. Two calls for the same lease at the same moment: only one worktree is made.
+: >"$runs"; before="$(nwt)"; new_lease qa 1700000001
+"$bin/bot-workspace.sh" qa qa:1700000001 >"$tmp/c1" 2>/dev/null & p1=$!
+"$bin/bot-workspace.sh" qa qa:1700000001 >"$tmp/c2" 2>/dev/null & p2=$!
+wait "$p1"; rc1=$?; wait "$p2"; rc2=$?
+c1="$(cat "$tmp/c1")"; c2="$(cat "$tmp/c2")"
+check "#34 concurrent calls: both succeed, same path, one new worktree" "0 0 $c1 $((before + 1))" "$rc1 $rc2 $c2 $(nwt)"
+
+# 3. A new lease, or a call without a lease: a new worktree, as today.
+before="$(nwt)"
+none="$("$bin/bot-workspace.sh" review 2>/dev/null)"; rc1=$?
+new_lease build 1700000002
+other="$("$bin/bot-workspace.sh" build build:1700000002 2>/dev/null)"; rc2=$?
+check "#34 no lease and new lease: new worktrees" "0 0 $((before + 2))" "$rc1 $rc2 $(nwt)"
+check "#34 paths distinct from the first lease's worktree" yes "$([ "$none" != "$a" ] && [ "$other" != "$a" ] && [ "$other" != "$none" ] && echo yes || echo no)"
+
+# 4. A worktree whose lease has ended is not handed out again (same token, or same key with a new lease).
+before="$(nwt)"; rm -f "$st/nhip/review.lease"
+again="$("$bin/bot-workspace.sh" review review:1700000000 2>/dev/null)"; rc=$?
+check "#34 ended lease: new worktree, old path not returned" "0 $((before + 1))" "$rc $(nwt)"
+check "#34 ended lease: old worktree's changes untouched" yes "$([ "$again" != "$a" ] && [ "$(cat "$a/sentinel" 2>/dev/null)" = untouched ] && echo yes || echo no)"
+new_lease review 1700000003
+reused="$("$bin/bot-workspace.sh" review review:1700000003 2>/dev/null)"; rc=$?
+check "#34 same key with a new lease: new worktree" "0 $((before + 2))" "$rc $(nwt)"
+check "#34 same key with a new lease: distinct paths" yes "$([ "$reused" != "$a" ] && [ "$reused" != "$again" ] && echo yes || echo no)"
+
 [ "$fails" -eq 0 ] && echo "ALL OK" || { echo "$fails failed"; exit 1; }
