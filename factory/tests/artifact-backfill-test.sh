@@ -2,7 +2,7 @@
 # Tests artifact-backfill.py: one import of the old factory files into the artifact store; a rerun adds nothing.
 # Run when artifact-backfill.py changes: bash factory/tests/artifact-backfill-test.sh
 set -Eeuo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q && cp -R "$src" "$tmp/factory"
 cat "$tmp/factory/tests/fixtures/test-config.sh" >>"$tmp/factory/config.sh"

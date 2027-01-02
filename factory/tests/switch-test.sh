@@ -5,7 +5,7 @@
 # Run when switch-lean.sh changes: bash factory/tests/switch-test.sh
 set -uo pipefail
 export FACTORY_LEDGER_DIRECT=1
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 export T; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory"; cd "$T/repo"
 fails=0

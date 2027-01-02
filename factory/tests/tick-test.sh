@@ -5,7 +5,7 @@ set -uo pipefail
 export FACTORY_DISK_SWEEP=0 # tick.sh would start disk-sweep.sh in the background; it has its own test
 export FACTORY_LEDGER_DIRECT=1
 export TZ=Asia/Ho_Chi_Minh   # run names show the machine's local time; the expected strings are in this zone # test this copy of factory/bin, not origin/main (ledger.sh, #195)
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 export T; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory"
 cat "$T/repo/factory/tests/fixtures/test-config.sh" >>"$T/repo/factory/config.sh"

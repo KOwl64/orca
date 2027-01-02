@@ -5,7 +5,7 @@
 # Run when has-work.sh or lib-line.sh's picker helpers change: bash factory/tests/has-work-test.sh
 set -uo pipefail
 export FACTORY_LEDGER_DIRECT=1
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 export T; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory"
 cat "$src/tests/fixtures/test-config.sh" >>"$T/repo/factory/config.sh"

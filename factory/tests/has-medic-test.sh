@@ -2,7 +2,7 @@
 # Tests has-medic.sh in a temp repo (never touches the real $STATE). Run when the Medic precheck changes:
 # bash factory/tests/has-medic-test.sh
 set -Eeuo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q && cp -R "$src" "$tmp/factory"
 cd "$tmp"

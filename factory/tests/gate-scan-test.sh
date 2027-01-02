@@ -4,7 +4,7 @@
 # Run when gate.sh changes: bash factory/tests/gate-scan-test.sh
 set -uo pipefail
 export FACTORY_LEDGER_DIRECT=1   # the copy under test runs itself; gate-main-test.sh covers the hand-off to main's copy
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 marker="sk-$(printf 'Q%.0s' {1..24})"   # built at run time so this file holds no fake secret itself
 fails=0

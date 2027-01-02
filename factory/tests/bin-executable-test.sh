@@ -2,7 +2,7 @@
 # Every script in factory/bin must be executable (#24, #27): a mode 100644 script fails at runtime with 126 and, for
 # tell-owner.sh, used to stop the tick midway. Run when factory/bin/*.sh are added, removed or chmodded.
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 fails=0
 for f in "$src"/bin/*.sh; do
 	[ -f "$f" ] || continue

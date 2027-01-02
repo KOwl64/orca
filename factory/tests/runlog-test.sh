@@ -4,7 +4,7 @@
 # role, outcome and place that Bot Metrics works out for older lines (its src/runlog.test.ts uses this table too).
 # Run when lib.sh's log_run or run_words changes: bash factory/tests/runlog-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 schema="$src/spec/bot-run-log-v1.schema.json"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory"

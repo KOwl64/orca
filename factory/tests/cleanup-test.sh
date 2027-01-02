@@ -3,7 +3,7 @@
 # A locked worktree (cannot be removed): logged to errors.log, non-zero exit, bot-workspace.sh still makes a new workspace.
 # Run when bot-cleanup.sh changes: bash factory/tests/cleanup-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$tmp"' EXIT
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected '$2', got '$3'"; fails=$((fails+1)); fi; }

@@ -3,7 +3,7 @@
 # Run when bot-workspace.sh or has-medic.sh changes: bash factory/tests/bot-workspace-test.sh
 set -uo pipefail
 export FACTORY_DISK_SWEEP=0   # tick.sh would sweep in the background and log a low disk on the real machine; disk-sweep has its own test
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q --bare "$tmp/origin.git"
 git init -q -b main "$tmp/repo" && git -C "$tmp/repo" remote add origin "$tmp/origin.git"

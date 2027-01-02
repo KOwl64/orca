@@ -2,7 +2,7 @@
 # Tests stuck.sh / board.py stuck (precheck, report, report memory) with a fake gh and a fixed clock, in a temp repo.
 # Run when the stuck rules or stuck.sh change: bash factory/tests/stuck-test.sh
 set -Eeuo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q && cp -R "$src" "$tmp/factory"
 cat "$tmp/factory/tests/fixtures/test-config.sh" >>"$tmp/factory/config.sh"

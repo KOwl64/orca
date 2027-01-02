@@ -3,7 +3,7 @@
 # the owner's checkout. A temp origin whose tick.sh is a probe saying which version ran. No real automations.
 # Run when nhip.sh, tick.sh or bot-cleanup.sh change: bash factory/tests/nhip-launch-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$tmp"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t FACTORY_LEDGER_DIRECT=1
 gh() { echo "fake gh: $*" >&2; return 1; }; export -f gh

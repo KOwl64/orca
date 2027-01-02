@@ -2,7 +2,7 @@
 # Tests eta.sh / board.py (history, eta, forecast) with a fake gh on PATH, in a temp repo with a fixed clock.
 # Run when board.py or boardlib.py changes: bash factory/tests/eta-test.sh
 set -Eeuo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; [ -n "${KEEP:-}" ] && echo "kept $tmp" || trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q && cp -R "$src" "$tmp/factory"
 cat "$tmp/factory/tests/fixtures/test-config.sh" >>"$tmp/factory/config.sh"

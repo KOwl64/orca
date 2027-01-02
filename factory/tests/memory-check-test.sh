@@ -2,7 +2,7 @@
 # Tests memory-check.sh (#7): project-specific lines in the bots' shared memory are flagged, project folders are not read.
 #   bash factory/tests/memory-check-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/factory" && cp -R "$src/bin" "$T/factory/bin"
 printf 'FACTORY_REPO="example/demo-app"\nFACTORY_MAIN_CHECKOUT="/Users/me/code/demo"\n' >"$T/factory/config.sh"

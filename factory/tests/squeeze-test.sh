@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests squeeze.sh with a fake Haiku (FACTORY_SQUEEZE_CMD). No network. bash factory/tests/squeeze-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 git init -q "$T/repo" && cp -R "$src" "$T/repo/factory"
 export FACTORY_LEDGER_DIRECT=1

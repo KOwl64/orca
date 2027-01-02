@@ -2,7 +2,7 @@
 # Tests artifact.sh add (the bot-artifacts/1 store in $STATE/artifacts), in a temp repo.
 # Run when artifact.sh changes: bash factory/tests/artifact-test.sh
 set -Eeuo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q && cp -R "$src" "$tmp/factory"
 cd "$tmp"

@@ -2,7 +2,7 @@
 # Tests how digest.sh and setup-github.sh find the digest issue (#126), with a fake gh, on a copy of factory/ in a temp repo.
 # Run when digest_issue, digest.sh or the digest part of setup-github.sh changes: bash factory/tests/digest-test.sh
 set -uo pipefail
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory" && rm -f "$tmp/repo/factory/project.env"
 cat "$tmp/repo/factory/tests/fixtures/test-config.sh" >>"$tmp/repo/factory/config.sh"

@@ -4,7 +4,7 @@
 # Run when open-pr.sh changes: bash factory/tests/open-pr-test.sh
 set -uo pipefail
 export FACTORY_LEDGER_DIRECT=1
-src="$(cd "$(dirname "$0")/.." && pwd -P)"
+. "$(dirname "$0")/fixtures/test-src.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/repo" && cp -R "$src" "$tmp/repo/factory"
 git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
