@@ -127,6 +127,7 @@ const originalPath = process.env.PATH
 const originalWinPath = process.env.Path
 const originalShell = process.env.SHELL
 const originalHome = process.env.HOME
+const originalNvmDir = process.env.NVM_DIR
 const originalUserProfile = process.env.USERPROFILE
 const originalLocalAppData = process.env.LOCALAPPDATA
 const originalPathExt = process.env.PATHEXT
@@ -155,6 +156,8 @@ describe('passive stale local agent inventory revalidation', () => {
     invalidatePersistedWindowsPathCache()
     invalidateWslGuestEnvironment(undefined, true)
     resetCodexAppDiscoveryCachesForTests()
+    // The host's nvm bins would otherwise count as installed agents despite the temporary HOME.
+    delete process.env.NVM_DIR
     beginExplicitNativeAgentRefresh()
   })
 
@@ -166,6 +169,7 @@ describe('passive stale local agent inventory revalidation', () => {
     restoreEnv('Path', originalWinPath)
     restoreEnv('SHELL', originalShell)
     restoreEnv('HOME', originalHome)
+    restoreEnv('NVM_DIR', originalNvmDir)
     restoreEnv('USERPROFILE', originalUserProfile)
     restoreEnv('LOCALAPPDATA', originalLocalAppData)
     restoreEnv('PATHEXT', originalPathExt)
